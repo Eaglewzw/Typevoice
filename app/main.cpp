@@ -107,6 +107,11 @@ struct ManagedServices {
             cfg.server_url.find("localhost") == std::string::npos) {
             return;
         }
+        // When launched by systemd (qwen3-typeless.service), systemd already manages
+        // qwen3-asr-server.service and typevoice-polisher.service — do not race them.
+        if (std::getenv("INVOCATION_ID") != nullptr) {
+            return;
+        }
         if (!check_server_health(cfg.server_url)) {
             spawn_if_executable("/usr/bin/qwen3-asr-server");
         }

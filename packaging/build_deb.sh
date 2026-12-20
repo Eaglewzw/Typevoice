@@ -46,6 +46,14 @@ cat > "${STAGE}/usr/bin/qwen3-asr-server" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Single-instance lock: prevent duplicate 7GB VRAM allocations
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/typevoice-asr-server-${UID}.lock"
+exec 9>"${LOCK_FILE}"
+if ! flock -n 9; then
+    echo "[Typevoice] qwen3-asr-server 已在运行，跳过重复启动。" >&2
+    exit 0
+fi
+
 find_gguf_model() {
     local candidates=(
         "${QWEN3_ASR_MODEL:-}"
@@ -79,6 +87,14 @@ cat > "${STAGE}/usr/bin/qwen3-polisher-server" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Single-instance lock: prevent duplicate polisher instances
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/typevoice-polisher-${UID}.lock"
+exec 9>"${LOCK_FILE}"
+if ! flock -n 9; then
+    echo "[Typevoice Polisher] typevoice-polisher 已在运行，跳过重复启动。" >&2
+    exit 0
+fi
+
 find_polish_model() {
     local candidates=(
         "${TYPEVOICE_POLISH_MODEL:-}"
@@ -106,7 +122,6 @@ exec /usr/bin/typevoice-polisher \
     --host 127.0.0.1 \
     --port 8001 \
     -c 2048 \
-    -ngl 99 \
     --reasoning-budget 0 \
     "$@"
 EOF
