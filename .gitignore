@@ -1,0 +1,38 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Model weights (download separately via Hugging Face / ModelScope)
+Qwen3-ASR-1.7B/
+Qwen3-ASR-0.6B/
+Qwen3-ForcedAligner-0.6B/
+*.safetensors
+*.bin
+*.gguf
+*.onnx
+
+# C++ build artifacts & binaries
+*.o
+*.so
+*.a
+cpp_realtime/realtime_asr
+cpp_typeless/qwen3-typeless
+typeless_cpp/build/
+build/
+
+# Debian packaging outputs
+packaging/deb_stage/
+*.deb
+*.changes
+*.buildinfo
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

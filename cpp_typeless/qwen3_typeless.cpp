@@ -1,0 +1,877 @@
+#include <X11/XKBlib.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/XInput2.h>
+#include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+#include <alsa/asoundlib.h>
+#include <curl/curl.h>
+#include <gtk/gtk.h>
+#include <pulse/error.h>
+#include <pulse/simple.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr int kSampleRate = 16000;
+constexpr int kFrameMs = 30;
+constexpr int kFrameSamples = kSampleRate * kFrameMs / 1000;  // 480 samples
+constexpr int kMinRecordMs = 200;
+constexpr int kMaxRecordSec = 60;
+constexpr int kDoubleTapMs = 360;
+
+enum class UiState {
+    Hidden,
+    RecordingPTT,
+    RecordingHandsFree,
+    Processing,
+    Done,
+    Error,
+};
+
+struct Config {
+    std::string backend = "pulse";  // "pulse" or "alsa"
+    std::string device = "";        // e.g. "plughw:2,0" for ALSA USB mic
+    std::string server_url = "http://127.0.0.1:8000/transcribe";
+    std::string hotkey = "ralt";    // ralt, rctrl, f9, super_r, caps
+    std::string mode = "ptt";       // ptt (hold + double-tap hands-free) or toggle
+    std::string language = "";      // empty = auto-detect
+    bool polish = true;             // pass polish=true to server
+    bool restore_clipboard = true;  // restore previous clipboard after paste
+    bool no_paste = false;          // debug mode: print only, do not paste
+};
+
+std::string trim(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+std::string to_lower(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return s;
+}
+
+void load_config_file(Config& cfg) {
+    const char* home = std::getenv("HOME");
+    if (!home) return;
+    std::string path = std::string(home) + "/.config/qwen3-typeless/config";
+    std::ifstream f(path);
+    if (!f) return;
+    std::string line;
+    while (std::getline(f, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq));
+        std::string v = trim(line.substr(eq + 1));
+        if (k == "backend") cfg.backend = v;
+        else if (k == "device") cfg.device = v;
+        else if (k == "server_url") cfg.server_url = v;
+        else if (k == "hotkey") cfg.hotkey = v;
+        else if (k == "mode") cfg.mode = v;
+        else if (k == "language") cfg.language = v;
+        else if (k == "polish") cfg.polish = (v == "1" || v == "true");
+        else if (k == "restore_clipboard") cfg.restore_clipboard = (v == "1" || v == "true");
+    }
+}
+
+size_t curl_write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    auto* out = static_cast<std::string*>(userdata);
+    out->append(ptr, size * nmemb);
+    return size * nmemb;
+}
+
+std::string extract_json_string(const std::string& json, const std::string& key) {
+    const std::string pattern = "\"" + key + "\":\"";
+    size_t pos = json.find(pattern);
+    if (pos == std::string::npos) return "";
+    pos += pattern.size();
+    std::string result;
+    for (size_t i = pos; i < json.size(); ++i) {
+        char c = json[i];
+        if (c == '\\' && i + 1 < json.size()) {
+            char next = json[++i];
+            if (next == 'n') result.push_back('\n');
+            else if (next == 't') result.push_back('\t');
+            else if (next == 'r') result.push_back('\r');
+            else if (next == 'u' && i + 4 < json.size()) {
+                // Decode \uXXXX (UTF-16 BMP) to UTF-8
+                unsigned int cp = 0;
+                try {
+                    cp = std::stoul(json.substr(i + 1, 4), nullptr, 16);
+                } catch (...) {
+                    cp = '?';
+                }
+                i += 4;
+                if (cp < 0x80) {
+                    result.push_back(static_cast<char>(cp));
+                } else if (cp < 0x800) {
+                    result.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                    result.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                } else {
+                    result.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                    result.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                    result.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                }
+            } else {
+                result.push_back(next);
+            }
+        } else if (c == '"') {
+            break;
+        } else {
+            result.push_back(c);
+        }
+    }
+    return result;
+}
+
+std::string extract_json_number(const std::string& json, const std::string& key) {
+    const std::string pattern = "\"" + key + "\":";
+    size_t pos = json.find(pattern);
+    if (pos == std::string::npos) return "";
+    pos += pattern.size();
+    size_t end = json.find_first_of(",}", pos);
+    if (end == std::string::npos) return "";
+    return json.substr(pos, end - pos);
+}
+
+bool post_pcm_to_server(const Config& cfg, const std::vector<int16_t>& pcm, std::string& response) {
+    response.clear();
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+
+    std::string url = cfg.server_url + "?sample_rate=" + std::to_string(kSampleRate)
+                    + "&polish=" + (cfg.polish ? "true" : "false");
+    if (!cfg.language.empty()) {
+        url += "&language=" + cfg.language;
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, pcm.data());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(pcm.size() * sizeof(int16_t)));
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/octet-stream");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+    CURLcode res = curl_easy_perform(curl);
+    long http_code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    if (res != CURLE_OK || http_code != 200) {
+        std::cerr << "[Typeless] ASR request failed: "
+                  << (res != CURLE_OK ? curl_easy_strerror(res) : ("HTTP " + std::to_string(http_code)))
+                  << std::endl;
+        return false;
+    }
+    return true;
+}
+
+// Detect whether the currently focused X11 window is a terminal emulator
+bool is_focused_window_terminal(Display* dpy) {
+    Window focus = None;
+    int revert = 0;
+    XGetInputFocus(dpy, &focus, &revert);
+    if (focus == None || focus == PointerRoot) return false;
+
+    Window cur = focus;
+    for (int depth = 0; depth < 8 && cur != None; ++depth) {
+        XClassHint hint{};
+        if (XGetClassHint(dpy, cur, &hint)) {
+            std::string cls = to_lower(hint.res_class ? hint.res_class : "");
+            std::string name = to_lower(hint.res_name ? hint.res_name : "");
+            if (hint.res_class) XFree(hint.res_class);
+            if (hint.res_name) XFree(hint.res_name);
+
+            static const char* kTerminals[] = {
+                "terminal", "kitty", "alacritty", "konsole", "wezterm",
+                "xterm", "urxvt", "tilix", "terminator", "foot", "st-256color",
+                "tmux", "warp", "ghostty", "sakura", "guake", "yakuake",
+            };
+            for (const char* t : kTerminals) {
+                if (cls.find(t) != std::string::npos || name.find(t) != std::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        Window root = None, parent = None;
+        Window* children = nullptr;
+        unsigned int nchildren = 0;
+        if (!XQueryTree(dpy, cur, &root, &parent, &children, &nchildren)) break;
+        if (children) XFree(children);
+        if (parent == root || parent == None) break;
+        cur = parent;
+    }
+    return false;
+}
+
+void inject_paste_shortcut() {
+    Display* dpy = XOpenDisplay(nullptr);
+    if (!dpy) return;
+
+    bool is_term = is_focused_window_terminal(dpy);
+    KeyCode kc_ctrl = XKeysymToKeycode(dpy, XK_Control_L);
+    KeyCode kc_shift = XKeysymToKeycode(dpy, XK_Shift_L);
+    KeyCode kc_v = XKeysymToKeycode(dpy, XK_v);
+
+    // Ensure hotkey modifier is not stuck down
+    KeyCode kc_ralt = XKeysymToKeycode(dpy, XK_Alt_R);
+    if (kc_ralt) XTestFakeKeyEvent(dpy, kc_ralt, False, CurrentTime);
+
+    XTestFakeKeyEvent(dpy, kc_ctrl, True, CurrentTime);
+    if (is_term) XTestFakeKeyEvent(dpy, kc_shift, True, CurrentTime);
+    XTestFakeKeyEvent(dpy, kc_v, True, CurrentTime);
+    XTestFakeKeyEvent(dpy, kc_v, False, CurrentTime);
+    if (is_term) XTestFakeKeyEvent(dpy, kc_shift, False, CurrentTime);
+    XTestFakeKeyEvent(dpy, kc_ctrl, False, CurrentTime);
+    XFlush(dpy);
+    XCloseDisplay(dpy);
+}
+
+class AudioRecorder {
+public:
+    bool start(const Config& cfg, std::atomic<float>* live_rms) {
+        stop_and_take();
+        recording_.store(true);
+        live_rms_ = live_rms;
+        cfg_ = cfg;
+        pcm_.clear();
+        pcm_.reserve(kSampleRate * 10);
+
+        thread_ = std::thread([this]() { run_loop(); });
+        return true;
+    }
+
+    std::vector<int16_t> stop_and_take() {
+        recording_.store(false);
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+        if (live_rms_) live_rms_->store(0.0f);
+        std::lock_guard<std::mutex> lk(mtx_);
+        std::vector<int16_t> out;
+        out.swap(pcm_);
+        return out;
+    }
+
+    bool is_recording() const { return recording_.load(); }
+
+private:
+    void run_loop() {
+        std::vector<int16_t> frame(kFrameSamples);
+        const size_t max_samples = static_cast<size_t>(kSampleRate) * kMaxRecordSec;
+
+        if (cfg_.backend == "alsa") {
+            snd_pcm_t* handle = nullptr;
+            const std::string dev = cfg_.device.empty() ? "default" : cfg_.device;
+            int err = snd_pcm_open(&handle, dev.c_str(), SND_PCM_STREAM_CAPTURE, 0);
+            if (err < 0) {
+                std::cerr << "[ALSA] Cannot open '" << dev << "': " << snd_strerror(err) << std::endl;
+                recording_.store(false);
+                return;
+            }
+            err = snd_pcm_set_params(
+                handle, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                1, kSampleRate, 1, 100000);
+            if (err < 0) {
+                std::cerr << "[ALSA] set_params failed: " << snd_strerror(err) << std::endl;
+                snd_pcm_close(handle);
+                recording_.store(false);
+                return;
+            }
+            while (recording_.load()) {
+                snd_pcm_sframes_t n = snd_pcm_readi(handle, frame.data(), kFrameSamples);
+                if (n == -EPIPE) {
+                    snd_pcm_prepare(handle);
+                    continue;
+                }
+                if (n <= 0) break;
+                push_frame(frame.data(), static_cast<size_t>(n), max_samples);
+            }
+            snd_pcm_close(handle);
+        } else {
+            pa_sample_spec ss{};
+            ss.format = PA_SAMPLE_S16LE;
+            ss.rate = kSampleRate;
+            ss.channels = 1;
+            pa_buffer_attr attr{};
+            attr.maxlength = static_cast<uint32_t>(-1);
+            attr.fragsize = kFrameSamples * sizeof(int16_t);
+
+            int err = 0;
+            const char* dev = cfg_.device.empty() ? nullptr : cfg_.device.c_str();
+            pa_simple* pa = pa_simple_new(
+                nullptr, "qwen3-typeless", PA_STREAM_RECORD, dev,
+                "dictation", &ss, nullptr, &attr, &err);
+            if (!pa) {
+                std::cerr << "[PulseAudio] Open failed: " << pa_strerror(err) << std::endl;
+                recording_.store(false);
+                return;
+            }
+            while (recording_.load()) {
+                if (pa_simple_read(pa, frame.data(), frame.size() * sizeof(int16_t), &err) < 0) {
+                    break;
+                }
+                push_frame(frame.data(), frame.size(), max_samples);
+            }
+            pa_simple_free(pa);
+        }
+    }
+
+    void push_frame(const int16_t* data, size_t n, size_t max_samples) {
+        double sum_sq = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            double v = static_cast<double>(data[i]) / 32768.0;
+            sum_sq += v * v;
+        }
+        float rms = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(n)));
+        if (live_rms_) live_rms_->store(rms);
+
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (pcm_.size() + n <= max_samples) {
+            pcm_.insert(pcm_.end(), data, data + n);
+        }
+    }
+
+    Config cfg_;
+    std::atomic<bool> recording_{false};
+    std::atomic<float>* live_rms_ = nullptr;
+    std::thread thread_;
+    std::mutex mtx_;
+    std::vector<int16_t> pcm_;
+};
+
+// Sleek Typeless-style bottom-center floating HUD pill
+class HudOverlay {
+public:
+    void init() {
+        win_ = gtk_window_new(GTK_WINDOW_POPUP);
+        gtk_window_set_decorated(GTK_WINDOW(win_), FALSE);
+        gtk_window_set_keep_above(GTK_WINDOW(win_), TRUE);
+        gtk_window_set_accept_focus(GTK_WINDOW(win_), FALSE);
+        gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win_), TRUE);
+        gtk_window_set_skip_pager_hint(GTK_WINDOW(win_), TRUE);
+        gtk_widget_set_app_paintable(win_, TRUE);
+        gtk_widget_set_size_request(win_, 260, 48);
+
+        GdkScreen* screen = gtk_widget_get_screen(win_);
+        GdkVisual* visual = gdk_screen_get_rgba_visual(screen);
+        if (visual) {
+            gtk_widget_set_visual(win_, visual);
+        }
+
+        g_signal_connect(G_OBJECT(win_), "draw", G_CALLBACK(on_draw_cb), this);
+        g_timeout_add(45, on_tick_cb, this);
+    }
+
+    void set_state(UiState st, const std::string& msg = "") {
+        std::lock_guard<std::mutex> lk(mtx_);
+        state_ = st;
+        status_msg_ = msg;
+        if (st == UiState::Done || st == UiState::Error) {
+            auto_hide_ticks_ = 28;  // ~1.25s
+        } else {
+            auto_hide_ticks_ = 0;
+        }
+    }
+
+    void set_rms_source(std::atomic<float>* rms) { rms_src_ = rms; }
+
+private:
+    static gboolean on_tick_cb(gpointer data) {
+        auto* self = static_cast<HudOverlay*>(data);
+        self->tick();
+        return G_SOURCE_CONTINUE;
+    }
+
+    void tick() {
+        UiState st;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (auto_hide_ticks_ > 0) {
+                --auto_hide_ticks_;
+                if (auto_hide_ticks_ == 0) {
+                    state_ = UiState::Hidden;
+                }
+            }
+            st = state_;
+        }
+
+        if (st == UiState::Hidden) {
+            if (gtk_widget_get_visible(win_)) {
+                gtk_widget_hide(win_);
+            }
+            return;
+        }
+
+        if (!gtk_widget_get_visible(win_)) {
+            reposition();
+            gtk_widget_show_all(win_);
+        }
+
+        float rms = rms_src_ ? rms_src_->load() : 0.0f;
+        for (size_t i = 0; i + 1 < bars_.size(); ++i) {
+            bars_[i] = bars_[i + 1];
+        }
+        bars_.back() = std::min(1.0f, rms * 14.0f);
+        phase_ += 0.25;
+        gtk_widget_queue_draw(win_);
+    }
+
+    void reposition() {
+        GdkDisplay* display = gdk_display_get_default();
+        GdkMonitor* mon = gdk_display_get_primary_monitor(display);
+        if (!mon) mon = gdk_display_get_monitor(display, 0);
+        GdkRectangle geom{};
+        gdk_monitor_get_geometry(mon, &geom);
+        int x = geom.x + (geom.width - 260) / 2;
+        int y = geom.y + geom.height - 96;
+        gtk_window_move(GTK_WINDOW(win_), x, y);
+    }
+
+    static gboolean on_draw_cb(GtkWidget* widget, cairo_t* cr, gpointer data) {
+        auto* self = static_cast<HudOverlay*>(data);
+        self->draw(widget, cr);
+        return FALSE;
+    }
+
+    void draw(GtkWidget* widget, cairo_t* cr) {
+        int w = gtk_widget_get_allocated_width(widget);
+        int h = gtk_widget_get_allocated_height(widget);
+
+        // Clear transparent background
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+        // Rounded pill background
+        double r = h / 2.0;
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, w - r, r, r - 1.0, -M_PI / 2, M_PI / 2);
+        cairo_arc(cr, r, r, r - 1.0, M_PI / 2, 3 * M_PI / 2);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.92);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+        cairo_set_line_width(cr, 1.2);
+        cairo_stroke(cr);
+
+        UiState st;
+        std::string msg;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            st = state_;
+            msg = status_msg_;
+        }
+
+        // Status indicator dot
+        if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
+            double pulse = 0.65 + 0.35 * std::sin(phase_);
+            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.96, 0.26, 0.28, pulse);
+            cairo_fill(cr);
+
+            // Live audio waveform bars on right side
+            double start_x = w - 84.0;
+            for (size_t i = 0; i < bars_.size(); ++i) {
+                double bh = 4.0 + bars_[i] * 22.0;
+                double bx = start_x + static_cast<double>(i) * 5.5;
+                double by = (h - bh) / 2.0;
+                cairo_set_source_rgba(cr, 0.96, 0.36, 0.38, 0.90);
+                cairo_rectangle(cr, bx, by, 3.0, bh);
+                cairo_fill(cr);
+            }
+        } else if (st == UiState::Processing) {
+            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.28, 0.62, 0.98, 0.95);
+            cairo_fill(cr);
+        } else if (st == UiState::Done) {
+            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.22, 0.84, 0.48, 0.95);
+            cairo_fill(cr);
+        } else if (st == UiState::Error) {
+            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.98, 0.62, 0.18, 0.95);
+            cairo_fill(cr);
+        }
+
+        // Label text
+        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 13.5);
+        cairo_set_source_rgba(cr, 0.96, 0.96, 0.98, 0.98);
+        cairo_move_to(cr, 40, h / 2.0 + 5.0);
+        cairo_show_text(cr, msg.c_str());
+    }
+
+    GtkWidget* win_ = nullptr;
+    std::mutex mtx_;
+    UiState state_ = UiState::Hidden;
+    std::string status_msg_;
+    int auto_hide_ticks_ = 0;
+    std::atomic<float>* rms_src_ = nullptr;
+    std::array<float, 12> bars_{};
+    double phase_ = 0.0;
+};
+
+struct PastePayload {
+    std::string text;
+    bool restore_clipboard = true;
+    bool no_paste = false;
+};
+
+gboolean paste_on_main_thread(gpointer data) {
+    std::unique_ptr<PastePayload> p(static_cast<PastePayload*>(data));
+    if (p->no_paste) {
+        std::cout << "[Typeless] Output: " << p->text << std::endl;
+        return G_SOURCE_REMOVE;
+    }
+
+    GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    std::string prev_clip;
+    bool had_prev = false;
+    if (p->restore_clipboard) {
+        gchar* old = gtk_clipboard_wait_for_text(cb);
+        if (old) {
+            prev_clip = old;
+            had_prev = true;
+            g_free(old);
+        }
+    }
+
+    gtk_clipboard_set_text(cb, p->text.c_str(), static_cast<gint>(p->text.size()));
+    gtk_clipboard_store(cb);
+
+    // Slight delay so X11 clipboard ownership settles before Ctrl+V
+    g_timeout_add(35, [](gpointer) -> gboolean {
+        inject_paste_shortcut();
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+
+    if (had_prev) {
+        auto* restore_str = new std::string(std::move(prev_clip));
+        g_timeout_add(300, [](gpointer d) -> gboolean {
+            std::unique_ptr<std::string> s(static_cast<std::string*>(d));
+            GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+            gtk_clipboard_set_text(c, s->c_str(), static_cast<gint>(s->size()));
+            return G_SOURCE_REMOVE;
+        }, restore_str);
+    }
+
+    return G_SOURCE_REMOVE;
+}
+
+std::vector<KeyCode> resolve_hotkey_codes(Display* dpy, const std::string& hotkey) {
+    std::vector<KeySym> syms;
+    std::string hk = to_lower(hotkey);
+    if (hk == "ralt" || hk == "right_alt") {
+        syms = {XK_Alt_R, XK_ISO_Level3_Shift};
+    } else if (hk == "rctrl" || hk == "right_ctrl") {
+        syms = {XK_Control_R};
+    } else if (hk == "f9") {
+        syms = {XK_F9};
+    } else if (hk == "f8") {
+        syms = {XK_F8};
+    } else if (hk == "super_r" || hk == "rsuper") {
+        syms = {XK_Super_R};
+    } else if (hk == "caps" || hk == "capslock") {
+        syms = {XK_Caps_Lock};
+    } else {
+        KeySym ks = XStringToKeysym(hotkey.c_str());
+        if (ks != NoSymbol) syms.push_back(ks);
+    }
+
+    std::vector<KeyCode> codes;
+    for (KeySym ks : syms) {
+        KeyCode kc = XKeysymToKeycode(dpy, ks);
+        if (kc != 0 && std::find(codes.begin(), codes.end(), kc) == codes.end()) {
+            codes.push_back(kc);
+        }
+    }
+    return codes;
+}
+
+std::atomic<bool> g_quit{false};
+
+void on_signal(int) {
+    g_quit.store(true);
+    g_idle_add([](gpointer) -> gboolean {
+        gtk_main_quit();
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+}
+
+void print_usage(const char* prog) {
+    std::cout << "Qwen3-Typeless: Local Push-to-Talk & Hands-Free Voice Dictation (X11)\n\n"
+              << "Usage: " << prog << " [options]\n"
+              << "  --hotkey <key>       Global trigger key: ralt (default), rctrl, f9, f8, super_r, caps\n"
+              << "  --mode <ptt|toggle>  ptt = hold to speak + double-tap hands-free (default)\n"
+              << "                       toggle = tap once to start, tap again to stop\n"
+              << "  --backend <pulse|alsa> Audio backend (default: pulse)\n"
+              << "  --device <name>      Audio device (e.g. plughw:2,0 for UGREEN USB mic)\n"
+              << "  --server <url>       Local ASR server URL (default: http://127.0.0.1:8000/transcribe)\n"
+              << "  --language <lang>    Force language (default: auto-detect 52 languages)\n"
+              << "  --no-polish          Disable server AI text polishing\n"
+              << "  --keep-clipboard     Do not restore previous clipboard after pasting\n"
+              << "  --no-paste           Print recognized text only without auto-pasting\n";
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Config cfg;
+    load_config_file(cfg);
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        auto need_val = [&](const std::string& name) -> std::string {
+            if (i + 1 >= argc) {
+                std::cerr << "Missing value for " << name << std::endl;
+                std::exit(1);
+            }
+            return argv[++i];
+        };
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            return 0;
+        } else if (arg == "--hotkey") {
+            cfg.hotkey = need_val(arg);
+        } else if (arg == "--mode") {
+            cfg.mode = need_val(arg);
+        } else if (arg == "--backend") {
+            cfg.backend = need_val(arg);
+        } else if (arg == "--device") {
+            cfg.device = need_val(arg);
+        } else if (arg == "--server") {
+            cfg.server_url = need_val(arg);
+        } else if (arg == "--language") {
+            cfg.language = need_val(arg);
+        } else if (arg == "--no-polish") {
+            cfg.polish = false;
+        } else if (arg == "--keep-clipboard") {
+            cfg.restore_clipboard = false;
+        } else if (arg == "--no-paste") {
+            cfg.no_paste = true;
+        } else {
+            std::cerr << "Unknown option: " << arg << std::endl;
+            print_usage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (!XInitThreads()) {
+        std::cerr << "[Typeless] XInitThreads failed" << std::endl;
+        return 1;
+    }
+
+    gtk_init(&argc, &argv);
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+
+    std::atomic<float> live_rms{0.0f};
+    HudOverlay hud;
+    hud.init();
+    hud.set_rms_source(&live_rms);
+
+    AudioRecorder recorder;
+
+    auto finish_and_transcribe = [&](std::vector<int16_t> pcm) {
+        int dur_ms = static_cast<int>(pcm.size() * 1000 / kSampleRate);
+        if (dur_ms < kMinRecordMs) {
+            hud.set_state(UiState::Hidden);
+            return;
+        }
+        hud.set_state(UiState::Processing, "识别中...");
+        std::thread([cfg, pcm = std::move(pcm), &hud]() {
+            std::string resp;
+            if (!post_pcm_to_server(cfg, pcm, resp)) {
+                hud.set_state(UiState::Error, "服务未连接");
+                return;
+            }
+            std::string text = extract_json_string(resp, "text");
+            std::string ms = extract_json_number(resp, "elapsed_ms");
+            if (text.empty()) {
+                hud.set_state(UiState::Hidden);
+                return;
+            }
+            std::cout << "[Typeless] (" << ms << "ms) " << text << std::endl;
+            hud.set_state(UiState::Done, "已输入");
+
+            auto* payload = new PastePayload{text, cfg.restore_clipboard, cfg.no_paste};
+            g_idle_add(paste_on_main_thread, payload);
+        }).detach();
+    };
+
+    // XInput2 global hotkey listener thread
+    std::thread x11_thread([&]() {
+        Display* dpy = XOpenDisplay(nullptr);
+        if (!dpy) {
+            std::cerr << "[Typeless] Cannot open X11 display. Make sure DISPLAY is set." << std::endl;
+            g_quit.store(true);
+            return;
+        }
+
+        int xi_opcode = 0, event = 0, error = 0;
+        if (!XQueryExtension(dpy, "XInputExtension", &xi_opcode, &event, &error)) {
+            std::cerr << "[Typeless] XInput2 extension not available." << std::endl;
+            XCloseDisplay(dpy);
+            g_quit.store(true);
+            return;
+        }
+
+        auto target_codes = resolve_hotkey_codes(dpy, cfg.hotkey);
+        KeyCode esc_code = XKeysymToKeycode(dpy, XK_Escape);
+        if (target_codes.empty()) {
+            std::cerr << "[Typeless] Could not map hotkey: " << cfg.hotkey << std::endl;
+            XCloseDisplay(dpy);
+            g_quit.store(true);
+            return;
+        }
+
+        Window root = DefaultRootWindow(dpy);
+        XIEventMask evmask{};
+        unsigned char mask_bits[XIMaskLen(XI_LASTEVENT)] = {0};
+        evmask.deviceid = XIAllMasterDevices;
+        evmask.mask_len = sizeof(mask_bits);
+        evmask.mask = mask_bits;
+        XISetMask(mask_bits, XI_RawKeyPress);
+        XISetMask(mask_bits, XI_RawKeyRelease);
+        XISelectEvents(dpy, root, &evmask, 1);
+        XSync(dpy, False);
+
+        std::cout << "[Qwen3-Typeless] Running! Hotkey=" << cfg.hotkey
+                  << " Mode=" << cfg.mode
+                  << " Backend=" << cfg.backend
+                  << " Device=" << (cfg.device.empty() ? "default" : cfg.device) << "\n"
+                  << "  • Hold [" << cfg.hotkey << "] to speak, release to insert at cursor\n"
+                  << "  • Double-tap [" << cfg.hotkey << "] for hands-free mode, press again to stop\n"
+                  << "  • Press [Esc] while recording to cancel" << std::endl;
+
+        using Clock = std::chrono::steady_clock;
+        bool key_down = false;
+        bool hands_free = false;
+        auto last_press_time = Clock::time_point{};
+        auto last_quick_release_time = Clock::time_point{};
+
+        while (!g_quit.load()) {
+            if (XPending(dpy) == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            XEvent ev;
+            XNextEvent(dpy, &ev);
+            if (ev.xcookie.type != GenericEvent || ev.xcookie.extension != xi_opcode) continue;
+            if (!XGetEventData(dpy, &ev.xcookie)) continue;
+
+            int evtype = ev.xcookie.evtype;
+            auto* raw = static_cast<XIRawEvent*>(ev.xcookie.data);
+            KeyCode kc = static_cast<KeyCode>(raw->detail);
+            XFreeEventData(dpy, &ev.xcookie);
+
+            // Cancel with Escape while recording
+            if (evtype == XI_RawKeyPress && kc == esc_code && recorder.is_recording()) {
+                recorder.stop_and_take();
+                hands_free = false;
+                hud.set_state(UiState::Hidden);
+                std::cout << "[Typeless] Cancelled." << std::endl;
+                continue;
+            }
+
+            bool is_target = std::find(target_codes.begin(), target_codes.end(), kc) != target_codes.end();
+            if (!is_target) continue;
+
+            auto now = Clock::now();
+
+            if (cfg.mode == "toggle") {
+                if (evtype == XI_RawKeyPress && !key_down) {
+                    key_down = true;
+                    if (!recorder.is_recording()) {
+                        recorder.start(cfg, &live_rms);
+                        hud.set_state(UiState::RecordingHandsFree, "聆听中...");
+                    } else {
+                        auto pcm = recorder.stop_and_take();
+                        finish_and_transcribe(std::move(pcm));
+                    }
+                } else if (evtype == XI_RawKeyRelease) {
+                    key_down = false;
+                }
+            } else {
+                // Push-to-Talk + Double-Tap Hands-Free (Typeless logic)
+                if (evtype == XI_RawKeyPress && !key_down) {
+                    key_down = true;
+                    if (hands_free) {
+                        // Pressing again stops hands-free recording
+                        hands_free = false;
+                        auto pcm = recorder.stop_and_take();
+                        finish_and_transcribe(std::move(pcm));
+                    } else {
+                        auto since_quick = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            now - last_quick_release_time).count();
+                        last_press_time = now;
+                        if (since_quick > 0 && since_quick <= kDoubleTapMs) {
+                            hands_free = true;
+                            recorder.start(cfg, &live_rms);
+                            hud.set_state(UiState::RecordingHandsFree, "免提聆听中...");
+                        } else {
+                            recorder.start(cfg, &live_rms);
+                            hud.set_state(UiState::RecordingPTT, "聆听中...");
+                        }
+                    }
+                } else if (evtype == XI_RawKeyRelease && key_down) {
+                    key_down = false;
+                    if (!hands_free && recorder.is_recording()) {
+                        auto held_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            now - last_press_time).count();
+                        auto pcm = recorder.stop_and_take();
+                        if (held_ms < 260) {
+                            // Short tap -> arm double-tap detection and discard click
+                            last_quick_release_time = now;
+                            hud.set_state(UiState::Hidden);
+                        } else {
+                            last_quick_release_time = Clock::time_point{};
+                            finish_and_transcribe(std::move(pcm));
+                        }
+                    }
+                }
+            }
+        }
+        XCloseDisplay(dpy);
+    });
+
+    gtk_main();
+    g_quit.store(true);
+    if (x11_thread.joinable()) x11_thread.join();
+    recorder.stop_and_take();
+    curl_global_cleanup();
+    return 0;
+}
