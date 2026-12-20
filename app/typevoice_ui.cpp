@@ -71,15 +71,15 @@ void draw_pango_text(cairo_t* cr,
 }
 
 gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
-    // Minimal matte black squircle + 3 crisp white bars (zero glow/gradients)
+    // Clean light squircle + 3 crisp sky-blue bars
     cairo_rounded_rect(cr, 0.5, 0.5, 25.0, 25.0, 6.0);
-    cairo_set_source_rgba(cr, 0.09, 0.09, 0.09, 1.0);
+    cairo_set_source_rgba(cr, 0.97, 0.98, 0.99, 1.0);
     cairo_fill_preserve(cr);
-    cairo_set_source_rgba(cr, 0.22, 0.22, 0.22, 1.0);
+    cairo_set_source_rgba(cr, 0.88, 0.90, 0.93, 1.0);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
-    cairo_set_source_rgba(cr, 0.93, 0.93, 0.93, 1.0);
+    cairo_set_source_rgba(cr, 0.145, 0.388, 0.922, 1.0);
     const double h[3] = {7.0, 13.0, 7.0};
     for (int i = 0; i < 3; ++i) {
         double bx = 7.0 + i * 5.0;
@@ -89,101 +89,103 @@ gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
     return FALSE;
 }
 
-// Pure black & neutral charcoal native desktop CSS (zero blue/cyan/purple AI glow)
+// Crisp, refreshing light native desktop CSS (Apple / Notion / Typeless Light feel)
 const char* kNativeBlackCss = R"CSS(
 window.tv-window {
-    background-color: #0D0D0D;
-    color: #E5E5E5;
+    background-color: #FFFFFF;
+    color: #18181B;
     font-family: "Noto Sans CJK SC", "Inter", "Ubuntu", "Cantarell", sans-serif;
     font-size: 13px;
 }
 
 .tv-sidebar {
-    background-color: #090909;
-    border-right: 1px solid #1E1E1E;
+    background-color: #F7F7F8;
+    border-right: 1px solid #EAECEF;
 }
 
 .tv-brand-title {
     font-size: 15px;
     font-weight: 700;
-    color: #F2F2F2;
-    letter-spacing: 0.2px;
+    color: #111827;
+    letter-spacing: 0.1px;
 }
 
 button.tv-nav-btn {
     background-image: none;
     background-color: transparent;
     border: none;
-    border-radius: 7px;
+    border-radius: 8px;
     padding: 8px 12px;
-    color: #8E8E93;
+    color: #6B7280;
     font-size: 13px;
     font-weight: 500;
     box-shadow: none;
 }
 
 button.tv-nav-btn:hover {
-    background-color: #161616;
-    color: #D4D4D4;
+    background-color: #EFEFF1;
+    color: #18181B;
 }
 
 button.tv-nav-btn.active {
-    background-color: #1E1E1E;
-    color: #FFFFFF;
+    background-color: #FFFFFF;
+    color: #111827;
     font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .tv-sidebar-footer {
-    border-top: 1px solid #1A1A1A;
+    border-top: 1px solid #E5E7EB;
     padding-top: 12px;
 }
 
 .tv-dot-ok {
-    color: #22C55E;
+    color: #10B981;
     font-size: 10px;
 }
 
 .tv-dot-warn {
-    color: #D97706;
+    color: #F59E0B;
     font-size: 10px;
 }
 
 .tv-status-text {
     font-size: 12px;
-    color: #A3A3A3;
+    color: #4B5563;
 }
 
 .tv-hotkey-meta {
     font-size: 11px;
-    color: #666666;
+    color: #9CA3AF;
 }
 
 .tv-toolbar {
-    border-bottom: 1px solid #1B1B1B;
+    border-bottom: 1px solid #F0F1F3;
     padding-bottom: 14px;
 }
 
 entry.tv-search {
     background-image: none;
-    background-color: #141414;
-    color: #EAEAEA;
-    border: 1px solid #262626;
-    border-radius: 7px;
+    background-color: #F9FAFB;
+    color: #18181B;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
     padding: 6px 10px;
     min-height: 20px;
     box-shadow: none;
 }
 
 entry.tv-search:focus {
-    border-color: #525252;
+    background-color: #FFFFFF;
+    border-color: #2563EB;
 }
 
 button.tv-btn-primary {
     background-image: none;
-    background-color: #EDEDED;
-    color: #0D0D0D;
-    border: 1px solid #EDEDED;
-    border-radius: 7px;
+    background-color: #18181B;
+    color: #FFFFFF;
+    border: 1px solid #18181B;
+    border-radius: 8px;
     padding: 6px 14px;
     font-size: 13px;
     font-weight: 600;
@@ -191,15 +193,15 @@ button.tv-btn-primary {
 }
 
 button.tv-btn-primary:hover {
-    background-color: #FFFFFF;
+    background-color: #27272A;
 }
 
 button.tv-btn-recording {
     background-image: none;
-    background-color: #DC2626;
+    background-color: #EF4444;
     color: #FFFFFF;
-    border: 1px solid #DC2626;
-    border-radius: 7px;
+    border: 1px solid #EF4444;
+    border-radius: 8px;
     padding: 6px 14px;
     font-size: 13px;
     font-weight: 600;
@@ -207,15 +209,15 @@ button.tv-btn-recording {
 }
 
 button.tv-btn-recording:hover {
-    background-color: #B91C1C;
+    background-color: #DC2626;
 }
 
 button.tv-btn-secondary {
     background-image: none;
-    background-color: #161616;
-    color: #BDBDBD;
-    border: 1px solid #262626;
-    border-radius: 7px;
+    background-color: #FFFFFF;
+    color: #4B5563;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
     padding: 6px 11px;
     font-size: 12px;
     font-weight: 500;
@@ -223,31 +225,31 @@ button.tv-btn-secondary {
 }
 
 button.tv-btn-secondary:hover {
-    background-color: #202020;
-    color: #F2F2F2;
-    border-color: #383838;
+    background-color: #F3F4F6;
+    color: #111827;
+    border-color: #D1D5DB;
 }
 
 .tv-hist-row {
-    background-color: #131313;
-    border: 1px solid #1F1F1F;
-    border-radius: 8px;
+    background-color: #FAFAFB;
+    border: 1px solid #ECEEF2;
+    border-radius: 10px;
     padding: 12px 14px;
 }
 
 .tv-hist-row:hover {
-    background-color: #171717;
-    border-color: #292929;
+    background-color: #F4F5F7;
+    border-color: #DFE3EA;
 }
 
 .tv-hist-text {
     font-size: 14px;
-    color: #F0F0F0;
+    color: #111827;
 }
 
 .tv-hist-meta {
     font-size: 11px;
-    color: #737373;
+    color: #9CA3AF;
 }
 
 button.tv-link-btn {
@@ -255,13 +257,13 @@ button.tv-link-btn {
     background-color: transparent;
     border: none;
     padding: 2px 6px;
-    color: #8A8A8E;
+    color: #6B7280;
     font-size: 12px;
     box-shadow: none;
 }
 
 button.tv-link-btn:hover {
-    color: #F2F2F2;
+    color: #111827;
 }
 
 button.tv-link-danger:hover {
@@ -270,25 +272,25 @@ button.tv-link-danger:hover {
 
 .tv-empty-label {
     font-size: 13px;
-    color: #666666;
+    color: #9CA3AF;
 }
 
 .tv-page-title {
     font-size: 16px;
     font-weight: 600;
-    color: #F2F2F2;
+    color: #111827;
 }
 
 .tv-settings-group {
-    background-color: #131313;
-    border: 1px solid #1F1F1F;
-    border-radius: 9px;
+    background-color: #FAFAFB;
+    border: 1px solid #ECEEF2;
+    border-radius: 10px;
     padding: 4px 16px;
 }
 
 .tv-setting-row {
     padding: 11px 0px;
-    border-bottom: 1px solid #1C1C1C;
+    border-bottom: 1px solid #ECEEF2;
 }
 
 .tv-setting-row-last {
@@ -299,42 +301,42 @@ button.tv-link-danger:hover {
 .tv-setting-label {
     font-size: 13px;
     font-weight: 500;
-    color: #E5E5E5;
+    color: #18181B;
 }
 
 .tv-setting-desc {
     font-size: 11px;
-    color: #737373;
+    color: #6B7280;
 }
 
 combobox button.combo {
     background-image: none;
-    background-color: #1A1A1A;
-    color: #EAEAEA;
-    border: 1px solid #2C2C2C;
-    border-radius: 6px;
+    background-color: #FFFFFF;
+    color: #18181B;
+    border: 1px solid #D1D5DB;
+    border-radius: 7px;
     padding: 4px 10px;
     box-shadow: none;
 }
 
 combobox button.combo:hover {
-    background-color: #222222;
-    border-color: #404040;
+    background-color: #F9FAFB;
+    border-color: #9CA3AF;
 }
 
 checkbutton.tv-check {
-    color: #D4D4D4;
+    color: #374151;
     font-size: 13px;
 }
 
 scrollbar slider {
-    background-color: #2A2A2A;
+    background-color: #D1D5DB;
     border-radius: 4px;
     min-width: 5px;
 }
 
 scrollbar slider:hover {
-    background-color: #404040;
+    background-color: #9CA3AF;
 }
 )CSS";
 
@@ -366,9 +368,13 @@ const char* kSniIntrospectionXml = R"XML(
     <property name="Id" type="s" access="read"/>
     <property name="Title" type="s" access="read"/>
     <property name="Status" type="s" access="read"/>
+    <property name="WindowId" type="u" access="read"/>
     <property name="IconName" type="s" access="read"/>
     <property name="IconThemePath" type="s" access="read"/>
     <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="OverlayIconName" type="s" access="read"/>
+    <property name="AttentionIconName" type="s" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="Menu" type="o" access="read"/>
   </interface>
@@ -536,14 +542,14 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
 
     // Subtle soft shadow
     cairo_rounded_rect(cr, px, py + 2.0, pw, ph, ph * 0.5);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.35);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.12);
     cairo_fill(cr);
 
-    // Pure matte black pill body
+    // Clean light frosted white pill body
     cairo_rounded_rect(cr, px, py, pw, ph, ph * 0.5);
-    cairo_set_source_rgba(cr, 0.07, 0.07, 0.07, 0.96);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.97);
     cairo_fill_preserve(cr);
-    cairo_set_source_rgba(cr, 0.24, 0.24, 0.24, 1.0);
+    cairo_set_source_rgba(cr, 0.85, 0.87, 0.90, 1.0);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
@@ -560,27 +566,27 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     const double icon_x = px + 22.0;
 
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
-        // Calm studio red recording dot
+        // Fresh coral red recording dot
         cairo_arc(cr, icon_x, cy, 4.5, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.86, 0.15, 0.15, 1.0);
+        cairo_set_source_rgba(cr, 0.94, 0.27, 0.27, 1.0);
         cairo_fill(cr);
 
         int sec = static_cast<int>(
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - rec_start).count());
         draw_pango_text(cr, lbl.empty() ? "录音中" : lbl, "Sans Bold 10",
-                        icon_x + 14.0, cy, 0.93, 0.93, 0.93, 1.0);
+                        icon_x + 14.0, cy, 0.09, 0.09, 0.11, 1.0);
         draw_pango_text(cr, format_mmss(sec), "Monospace 9.5",
-                        icon_x + 68.0, cy, 0.58, 0.58, 0.60, 1.0);
+                        icon_x + 68.0, cy, 0.42, 0.45, 0.50, 1.0);
 
-        // Clean thin monochrome level bars
+        // Clean fresh sky-blue level bars
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 2.2);
         const double start_x = px + pw - 18.0 - static_cast<double>(bars_.size() - 1) * 5.2;
         for (size_t i = 0; i < bars_.size(); ++i) {
             double bh = std::max(3.0, bars_[i] * 18.0);
             double bx = start_x + static_cast<double>(i) * 5.2;
-            cairo_set_source_rgba(cr, 0.90, 0.90, 0.90, 0.35 + 0.65 * bars_[i]);
+            cairo_set_source_rgba(cr, 0.15, 0.39, 0.92, 0.30 + 0.70 * bars_[i]);
             cairo_move_to(cr, bx, cy - bh * 0.5);
             cairo_line_to(cr, bx, cy + bh * 0.5);
             cairo_stroke(cr);
@@ -589,30 +595,30 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 2.0);
         cairo_arc(cr, icon_x, cy, 6.0, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
+        cairo_set_source_rgba(cr, 0.15, 0.39, 0.92, 0.18);
         cairo_stroke(cr);
         cairo_arc(cr, icon_x, cy, 6.0, spinner_angle_, spinner_angle_ + kPi * 1.1);
-        cairo_set_source_rgba(cr, 0.92, 0.92, 0.92, 1.0);
+        cairo_set_source_rgba(cr, 0.15, 0.39, 0.92, 1.0);
         cairo_stroke(cr);
         draw_pango_text(cr, lbl.empty() ? "识别中..." : lbl, "Sans Bold 10",
-                        icon_x + 16.0, cy, 0.90, 0.90, 0.90, 1.0);
+                        icon_x + 16.0, cy, 0.15, 0.15, 0.18, 1.0);
     } else if (st == UiState::Done) {
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
         cairo_set_line_width(cr, 2.0);
-        cairo_set_source_rgba(cr, 0.92, 0.92, 0.92, 1.0);
+        cairo_set_source_rgba(cr, 0.06, 0.72, 0.50, 1.0);
         cairo_move_to(cr, icon_x - 4.0, cy + 0.5);
         cairo_line_to(cr, icon_x - 1.0, cy + 3.5);
         cairo_line_to(cr, icon_x + 4.5, cy - 3.0);
         cairo_stroke(cr);
         draw_pango_text(cr, lbl.empty() ? "已输入" : lbl, "Sans Bold 10",
-                        icon_x + 16.0, cy, 0.92, 0.92, 0.92, 1.0);
+                        icon_x + 16.0, cy, 0.09, 0.09, 0.11, 1.0);
     } else if (st == UiState::Error) {
         cairo_arc(cr, icon_x, cy, 4.5, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.85, 0.47, 0.02, 1.0);
+        cairo_set_source_rgba(cr, 0.96, 0.62, 0.04, 1.0);
         cairo_fill(cr);
         draw_pango_text(cr, lbl.empty() ? "服务未连接" : lbl, "Sans Bold 10",
-                        icon_x + 16.0, cy, 0.92, 0.92, 0.92, 1.0);
+                        icon_x + 16.0, cy, 0.09, 0.09, 0.11, 1.0);
     }
 }
 
@@ -688,7 +694,8 @@ void MainWindow::init(Config* cfg,
 
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(window_), "Typevoice");
-    gtk_window_set_default_size(GTK_WINDOW(window_), 740, 560);
+    gtk_window_set_default_size(GTK_WINDOW(window_), 660, 480);
+    gtk_widget_set_size_request(window_, 620, 440);
     gtk_window_set_position(GTK_WINDOW(window_), GTK_WIN_POS_CENTER);
     gtk_style_context_add_class(gtk_widget_get_style_context(window_), "tv-window");
 
@@ -941,7 +948,12 @@ GtkWidget* MainWindow::build_settings_page() {
     // 1. Audio input device
     GtkWidget* dev_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     device_combo_ = gtk_combo_box_text_new();
-    gtk_widget_set_size_request(device_combo_, 220, -1);
+    gtk_widget_set_size_request(device_combo_, 210, -1);
+    GList* cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(device_combo_));
+    if (cells && GTK_IS_CELL_RENDERER_TEXT(cells->data)) {
+        g_object_set(cells->data, "ellipsize", PANGO_ELLIPSIZE_END, "max-width-chars", 24, nullptr);
+    }
+    g_list_free(cells);
     g_signal_connect(G_OBJECT(device_combo_), "changed", on_changed, this);
     GtkWidget* refresh_btn = gtk_button_new_with_label("刷新");
     gtk_style_context_add_class(gtk_widget_get_style_context(refresh_btn), "tv-btn-secondary");
@@ -1085,6 +1097,8 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry) {
     gtk_widget_set_halign(text_lbl, GTK_ALIGN_START);
     gtk_label_set_xalign(GTK_LABEL(text_lbl), 0.0f);
     gtk_label_set_line_wrap(GTK_LABEL(text_lbl), TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(text_lbl), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(text_lbl), 42);
     gtk_label_set_selectable(GTK_LABEL(text_lbl), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(text_lbl), "tv-hist-text");
 
@@ -1278,7 +1292,7 @@ GVariant* MainWindow::build_sni_icon_pixmap() const {
     std::string path = find_icon_path();
     GdkPixbuf* pb = nullptr;
     if (!path.empty()) {
-        pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), 24, 24, TRUE, nullptr);
+        pb = gdk_pixbuf_new_from_file_at_scale(path.c_str(), 32, 32, TRUE, nullptr);
     }
     if (pb) {
         int w = gdk_pixbuf_get_width(pb);
@@ -1345,9 +1359,17 @@ void MainWindow::init_status_notifier() {
             if (std::strcmp(prop, "Id") == 0) return g_variant_new_string("typevoice");
             if (std::strcmp(prop, "Title") == 0) return g_variant_new_string("Typevoice");
             if (std::strcmp(prop, "Status") == 0) return g_variant_new_string("Active");
-            if (std::strcmp(prop, "IconName") == 0) return g_variant_new_string("typevoice");
-            if (std::strcmp(prop, "IconThemePath") == 0) return g_variant_new_string("/usr/share/icons/hicolor/256x256/apps");
+            if (std::strcmp(prop, "WindowId") == 0) return g_variant_new_uint32(0);
+            if (std::strcmp(prop, "IconName") == 0) return g_variant_new_string("");
+            if (std::strcmp(prop, "IconThemePath") == 0) return g_variant_new_string("");
             if (std::strcmp(prop, "IconPixmap") == 0) return self->build_sni_icon_pixmap();
+            if (std::strcmp(prop, "OverlayIconName") == 0) return g_variant_new_string("");
+            if (std::strcmp(prop, "AttentionIconName") == 0) return g_variant_new_string("");
+            if (std::strcmp(prop, "ToolTip") == 0) {
+                GVariantBuilder empty_pix;
+                g_variant_builder_init(&empty_pix, G_VARIANT_TYPE("a(iiay)"));
+                return g_variant_new("(sa(iiay)ss)", "", &empty_pix, "Typevoice", "点击打开或隐藏主窗口");
+            }
             if (std::strcmp(prop, "ItemIsMenu") == 0) return g_variant_new_boolean(FALSE);
             if (std::strcmp(prop, "Menu") == 0) return g_variant_new_object_path("/NO_DBUSMENU");
             return nullptr;
