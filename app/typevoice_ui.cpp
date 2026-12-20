@@ -18,8 +18,8 @@ namespace typevoice {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kHudWidth = 176;
-constexpr int kHudHeight = 46;
+constexpr int kHudWidth = 112;
+constexpr int kHudHeight = 52;
 
 void cairo_rounded_rect(cairo_t* cr, double x, double y, double w, double h, double r) {
     double rad = std::min(r, std::min(w, h) * 0.5);
@@ -860,14 +860,15 @@ gboolean HudOverlay::on_tick(gpointer data) {
 
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
         float rms = self->rms_source_ ? self->rms_source_->load() : 0.0f;
-        double lvl = std::min(1.0, std::pow(static_cast<double>(rms) * 14.0, 0.75));
-        double k = 1.0 - std::exp(-dt * 22.0);
+        double lvl = std::min(1.0, std::pow(static_cast<double>(rms) * 15.0, 0.72));
+        double k = 1.0 - std::exp(-dt * 24.0);
         for (size_t i = 0; i + 1 < self->bars_.size(); ++i) {
             self->bars_[i] += (self->bars_[i + 1] - self->bars_[i]) * k;
         }
         self->bars_.back() += (lvl - self->bars_.back()) * k;
+        self->spinner_angle_ += dt * 4.5;
     } else if (st == UiState::Processing) {
-        self->spinner_angle_ += dt * 7.2;
+        self->spinner_angle_ += dt * 7.5;
     } else if (!self->hiding_ && self->alpha_ > 0.995) {
         self->alpha_ = 1.0;
         if (self->drawing_area_) gtk_widget_queue_draw(self->drawing_area_);
@@ -907,99 +908,114 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     if (a <= 0.005) return;
 
     cairo_push_group(cr);
-    cairo_translate(cr, 0.0, (1.0 - a) * 4.0);
+    const double scale = 0.92 + 0.08 * a;
+    const double cx_all = w * 0.5;
+    const double cy_all = h * 0.5;
+    cairo_translate(cr, cx_all, cy_all + (1.0 - a) * 6.0);
+    cairo_scale(cr, scale, scale);
+    cairo_translate(cr, -cx_all, -cy_all);
 
-    const double px = 12.0, py = 7.0;
-    const double pw = w - 24.0, ph = 30.0;
+    const double px = 12.0, py = 8.0;
+    const double pw = w - 24.0, ph = 34.0;
     const double cy = py + ph * 0.5;
     const double r = ph * 0.5;
 
-    // Subtle 2-layer ambient + contact shadow
-    cairo_rounded_rect(cr, px - 1.0, py + 3.0, pw + 2.0, ph + 1.0, r + 1.0);
-    cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.06);
+    // Soft layered floating shadow
+    cairo_rounded_rect(cr, px - 1.0, py + 4.0, pw + 2.0, ph + 1.0, r + 1.0);
+    cairo_set_source_rgba(cr, 0.06, 0.07, 0.10, 0.08);
     cairo_fill(cr);
 
-    cairo_rounded_rect(cr, px, py + 1.2, pw, ph, r);
-    cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.09);
+    cairo_rounded_rect(cr, px, py + 1.5, pw, ph, r);
+    cairo_set_source_rgba(cr, 0.06, 0.07, 0.10, 0.10);
     cairo_fill(cr);
 
-    // Clean ceramic-white pill body
+    // Sleek ceramic-white pill body
     cairo_rounded_rect(cr, px, py, pw, ph, r);
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.985);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.99);
     cairo_fill(cr);
 
-    // Subtle hairline border
+    // Ultra-crisp hairline border
     cairo_rounded_rect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, r - 0.5);
-    cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.12);
+    cairo_set_source_rgba(cr, 0.07, 0.08, 0.11, 0.11);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
     UiState st;
-    std::string lbl;
-    std::chrono::steady_clock::time_point rec_start;
     {
         std::lock_guard<std::mutex> lk(state_mtx_);
         st = state_;
-        lbl = label_;
-        rec_start = record_start_;
     }
 
-    const double icon_x = px + 16.0;
-
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
-        cairo_arc(cr, icon_x, cy, 5.8, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 0.18);
+        // Left: softly breathing coral-red pulse dot
+        const double dot_x = px + 18.0;
+        const double pulse = 0.5 + 0.5 * std::sin(spinner_angle_ * 1.15);
+        cairo_arc(cr, dot_x, cy, 5.6 + pulse * 2.2, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.937, 0.267, 0.267, 0.10 + 0.12 * (1.0 - pulse));
         cairo_fill(cr);
 
-        cairo_arc(cr, icon_x, cy, 3.4, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.957, 0.247, 0.369, 1.0);
+        cairo_arc(cr, dot_x, cy, 3.4, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.937, 0.267, 0.267, 1.0);
         cairo_fill(cr);
 
-        int sec = static_cast<int>(
-            std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::steady_clock::now() - rec_start).count());
-        draw_pango_text(cr, format_mmss(sec), "Monospace 8.8",
-                        icon_x + 12.0, cy, 0.059, 0.090, 0.165, 1.0);
-
+        // Right: 7 sleek center-weighted voice-reactive waveform bars
+        static constexpr double kWeights[7] = {0.50, 0.78, 0.95, 1.00, 0.95, 0.78, 0.50};
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_width(cr, 1.7);
-        const double start_x = px + pw - 15.0 - static_cast<double>(bars_.size() - 1) * 3.8;
-        for (size_t i = 0; i < bars_.size(); ++i) {
-            double bh = std::max(2.2, bars_[i] * 12.5);
-            double bx = start_x + static_cast<double>(i) * 3.8;
-            cairo_set_source_rgba(cr, 0.145, 0.388, 0.922, 0.28 + 0.72 * bars_[i]);
+        cairo_set_line_width(cr, 2.3);
+        const double spacing = 5.8;
+        const double start_x = px + 34.0;
+        for (int i = 0; i < 7; ++i) {
+            double sample = bars_[static_cast<size_t>(5 + i)];
+            double idle_wave = 0.10 + 0.07 * std::sin(spinner_angle_ * 1.6 + i * 0.75);
+            double amp = std::min(1.0, std::max(idle_wave, sample) * kWeights[i]);
+            double bh = std::max(3.2, amp * 16.5);
+            double bx = start_x + i * spacing;
+            cairo_set_source_rgba(cr, 0.067, 0.067, 0.075, 0.42 + 0.58 * amp);
             cairo_move_to(cr, bx, cy - bh * 0.5);
             cairo_line_to(cr, bx, cy + bh * 0.5);
             cairo_stroke(cr);
         }
     } else if (st == UiState::Processing) {
+        // Centered royal-blue orbital spinner + 3 gentle pulsing micro-dots
+        const double sp_x = px + 24.0;
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_width(cr, 1.7);
-        cairo_arc(cr, icon_x, cy, 4.8, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.141, 0.345, 0.776, 0.16);
+        cairo_set_line_width(cr, 2.0);
+        cairo_arc(cr, sp_x, cy, 5.5, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.118, 0.357, 0.941, 0.16);
         cairo_stroke(cr);
-        cairo_arc(cr, icon_x, cy, 4.8, spinner_angle_, spinner_angle_ + kPi * 1.1);
-        cairo_set_source_rgba(cr, 0.141, 0.345, 0.776, 1.0);
+        cairo_arc(cr, sp_x, cy, 5.5, spinner_angle_, spinner_angle_ + kPi * 1.15);
+        cairo_set_source_rgba(cr, 0.118, 0.357, 0.941, 1.0);
         cairo_stroke(cr);
-        draw_pango_text(cr, lbl.empty() ? "识别中..." : lbl, "Sans Medium 9",
-                        icon_x + 13.0, cy, 0.15, 0.15, 0.17, 1.0);
+
+        for (int i = 0; i < 3; ++i) {
+            double p = 0.5 + 0.5 * std::sin(spinner_angle_ * 1.2 - i * 0.9);
+            cairo_arc(cr, px + 44.0 + i * 9.0, cy, 2.0 + p * 0.7, 0, 2 * kPi);
+            cairo_set_source_rgba(cr, 0.118, 0.357, 0.941, 0.30 + 0.65 * p);
+            cairo_fill(cr);
+        }
     } else if (st == UiState::Done) {
+        // Centered crisp emerald checkmark
+        const double cx = px + pw * 0.5;
+        cairo_arc(cr, cx, cy, 9.0, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.063, 0.725, 0.506, 0.14);
+        cairo_fill(cr);
+
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-        cairo_set_line_width(cr, 1.8);
-        cairo_set_source_rgba(cr, 0.086, 0.639, 0.290, 1.0);
-        cairo_move_to(cr, icon_x - 3.4, cy + 0.3);
-        cairo_line_to(cr, icon_x - 0.9, cy + 2.8);
-        cairo_line_to(cr, icon_x + 3.8, cy - 2.4);
+        cairo_set_line_width(cr, 2.1);
+        cairo_set_source_rgba(cr, 0.063, 0.725, 0.506, 1.0);
+        cairo_move_to(cr, cx - 4.0, cy + 0.3);
+        cairo_line_to(cr, cx - 1.1, cy + 3.2);
+        cairo_line_to(cr, cx + 4.4, cy - 2.8);
         cairo_stroke(cr);
-        draw_pango_text(cr, lbl.empty() ? "已输入" : lbl, "Sans Medium 9",
-                        icon_x + 13.0, cy, 0.094, 0.094, 0.106, 1.0);
     } else if (st == UiState::Error) {
-        cairo_arc(cr, icon_x, cy, 4.0, 0, 2 * kPi);
-        cairo_set_source_rgba(cr, 0.851, 0.467, 0.024, 1.0);
+        const double cx = px + pw * 0.5;
+        cairo_arc(cr, cx, cy, 8.5, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.961, 0.620, 0.043, 0.16);
         cairo_fill(cr);
-        draw_pango_text(cr, lbl.empty() ? "未连接" : lbl, "Sans Medium 9.5",
-                        icon_x + 14.0, cy, 0.094, 0.094, 0.106, 1.0);
+        cairo_arc(cr, cx, cy, 3.6, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.961, 0.620, 0.043, 1.0);
+        cairo_fill(cr);
     }
 
     cairo_pop_group_to_source(cr);
@@ -1166,10 +1182,87 @@ GtkWidget* MainWindow::build_sidebar() {
     gtk_box_pack_start(GTK_BOX(brand), tag, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(side), brand, FALSE, FALSE, 0);
 
-    // Nav items
-    auto make_nav = [&](const char* label, const char* page_name) -> GtkWidget* {
-        GtkWidget* btn = gtk_button_new_with_label(label);
-        gtk_widget_set_halign(gtk_bin_get_child(GTK_BIN(btn)), GTK_ALIGN_START);
+    // Nav items with crisp 15x15 Cairo vector icons
+    auto make_nav = [&](const char* label, const char* page_name, int icon_kind) -> GtkWidget* {
+        GtkWidget* btn = gtk_button_new();
+        GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+        gtk_widget_set_halign(row, GTK_ALIGN_START);
+
+        GtkWidget* ico = gtk_drawing_area_new();
+        gtk_widget_set_size_request(ico, 16, 16);
+        gtk_widget_set_valign(ico, GTK_ALIGN_CENTER);
+        auto draw_ico = +[](GtkWidget* w, cairo_t* cr, gpointer kind_ptr) -> gboolean {
+            int kind = static_cast<int>(reinterpret_cast<intptr_t>(kind_ptr));
+            GdkRGBA fg{};
+            gtk_style_context_get_color(gtk_widget_get_style_context(w), GTK_STATE_FLAG_NORMAL, &fg);
+            cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);
+            cairo_set_line_width(cr, 1.45);
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+            if (kind == 0) {
+                // Home: clean minimal house
+                cairo_move_to(cr, 2.2, 7.6);
+                cairo_line_to(cr, 8.0, 2.6);
+                cairo_line_to(cr, 13.8, 7.6);
+                cairo_stroke(cr);
+                cairo_move_to(cr, 3.8, 6.8);
+                cairo_line_to(cr, 3.8, 13.4);
+                cairo_line_to(cr, 12.2, 13.4);
+                cairo_line_to(cr, 12.2, 6.8);
+                cairo_stroke(cr);
+                cairo_move_to(cr, 6.6, 13.4);
+                cairo_line_to(cr, 6.6, 9.8);
+                cairo_line_to(cr, 9.4, 9.8);
+                cairo_line_to(cr, 9.4, 13.4);
+                cairo_stroke(cr);
+            } else if (kind == 1) {
+                // History: counter-clockwise clock
+                cairo_arc(cr, 8.2, 8.2, 5.4, -kPi * 0.72, kPi * 1.12);
+                cairo_stroke(cr);
+                cairo_move_to(cr, 3.2, 3.8);
+                cairo_line_to(cr, 3.0, 6.6);
+                cairo_line_to(cr, 5.8, 6.4);
+                cairo_stroke(cr);
+                cairo_move_to(cr, 8.2, 5.2);
+                cairo_line_to(cr, 8.2, 8.4);
+                cairo_line_to(cr, 10.6, 9.8);
+                cairo_stroke(cr);
+            } else if (kind == 2) {
+                // Dictionary: clean book
+                cairo_rounded_rect(cr, 3.2, 2.4, 9.6, 11.4, 1.8);
+                cairo_stroke(cr);
+                cairo_move_to(cr, 5.6, 5.6);
+                cairo_line_to(cr, 10.4, 5.6);
+                cairo_move_to(cr, 5.6, 8.4);
+                cairo_line_to(cr, 9.2, 8.4);
+                cairo_stroke(cr);
+            } else {
+                // Settings: minimal 2 horizontal sliders
+                cairo_move_to(cr, 2.5, 5.4);
+                cairo_line_to(cr, 13.5, 5.4);
+                cairo_move_to(cr, 2.5, 10.6);
+                cairo_line_to(cr, 13.5, 10.6);
+                cairo_stroke(cr);
+                cairo_arc(cr, 6.2, 5.4, 1.9, 0, 2 * kPi);
+                cairo_set_source_rgba(cr, 0.969, 0.969, 0.973, 1.0);
+                cairo_fill_preserve(cr);
+                cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);
+                cairo_stroke(cr);
+                cairo_arc(cr, 10.2, 10.6, 1.9, 0, 2 * kPi);
+                cairo_set_source_rgba(cr, 0.969, 0.969, 0.973, 1.0);
+                cairo_fill_preserve(cr);
+                cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);
+                cairo_stroke(cr);
+            }
+            return FALSE;
+        };
+        g_signal_connect(G_OBJECT(ico), "draw", G_CALLBACK(draw_ico),
+                         reinterpret_cast<gpointer>(static_cast<intptr_t>(icon_kind)));
+
+        GtkWidget* lbl = gtk_label_new(label);
+        gtk_box_pack_start(GTK_BOX(row), ico, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), lbl, FALSE, FALSE, 0);
+        gtk_container_add(GTK_CONTAINER(btn), row);
         gtk_style_context_add_class(gtk_widget_get_style_context(btn), "tv-nav-btn");
         auto* ctx = new std::pair<MainWindow*, std::string>(this, page_name);
         auto cb = +[](GtkButton*, gpointer d) {
@@ -1183,10 +1276,10 @@ GtkWidget* MainWindow::build_sidebar() {
         return btn;
     };
 
-    nav_home_btn_ = make_nav("首页", "home");
-    nav_history_btn_ = make_nav("历史记录", "history");
-    nav_persona_btn_ = make_nav("词典", "persona");
-    nav_settings_btn_ = make_nav("偏好设置", "settings");
+    nav_home_btn_ = make_nav("首页", "home", 0);
+    nav_history_btn_ = make_nav("历史记录", "history", 1);
+    nav_persona_btn_ = make_nav("词典", "persona", 2);
+    nav_settings_btn_ = make_nav("偏好设置", "settings", 3);
 
     gtk_box_pack_start(GTK_BOX(side), nav_home_btn_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(side), nav_history_btn_, FALSE, FALSE, 0);
