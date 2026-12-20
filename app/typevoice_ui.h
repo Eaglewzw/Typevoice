@@ -144,10 +144,13 @@ private:
     guint ui_tick_id_ = 0;
     guint health_timer_id_ = 0;
 
-    // D-Bus StatusNotifierItem (Ubuntu GNOME top-right tray)
+    // D-Bus StatusNotifierItem + com.canonical.dbusmenu (Ubuntu GNOME top-right tray)
     GDBusConnection* dbus_conn_ = nullptr;
     GDBusNodeInfo* sni_node_info_ = nullptr;
+    GDBusNodeInfo* menu_node_info_ = nullptr;
     guint sni_reg_id_ = 0;
+    guint menu_reg_id_ = 0;
+    guint sni_name_id_ = 0;
     guint sni_watcher_id_ = 0;
 };
 

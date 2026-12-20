@@ -381,6 +381,77 @@ const char* kSniIntrospectionXml = R"XML(
 </node>
 )XML";
 
+const char* kDbusMenuIntrospectionXml = R"XML(
+<node>
+  <interface name="com.canonical.dbusmenu">
+    <method name="GetLayout">
+      <arg name="parentId" type="i" direction="in"/>
+      <arg name="recursionDepth" type="i" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="revision" type="u" direction="out"/>
+      <arg name="layout" type="(ia{sv}av)" direction="out"/>
+    </method>
+    <method name="GetGroupProperties">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="properties" type="a(ia{sv})" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="eventId" type="s" direction="in"/>
+      <arg name="data" type="v" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <method name="AboutToShow">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="needUpdate" type="b" direction="out"/>
+    </method>
+    <signal name="LayoutUpdated">
+      <arg name="revision" type="u"/>
+      <arg name="parent" type="i"/>
+    </signal>
+    <property name="Version" type="u" access="read"/>
+    <property name="TextDirection" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconThemePath" type="as" access="read"/>
+  </interface>
+</node>
+)XML";
+
+GVariant* make_menu_item(int id, const char* label, bool enabled = true, bool is_sep = false) {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    if (is_sep) {
+        g_variant_builder_add(&props, "{sv}", "type", g_variant_new_string("separator"));
+    } else {
+        g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(label));
+        g_variant_builder_add(&props, "{sv}", "enabled", g_variant_new_boolean(enabled));
+        g_variant_builder_add(&props, "{sv}", "visible", g_variant_new_boolean(TRUE));
+    }
+    GVariantBuilder empty_children;
+    g_variant_builder_init(&empty_children, G_VARIANT_TYPE("av"));
+    return g_variant_new_variant(g_variant_new("(ia{sv}av)", id, &props, &empty_children));
+}
+
+GVariant* build_dbusmenu_layout() {
+    GVariantBuilder root_props;
+    g_variant_builder_init(&root_props, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&root_props, "{sv}", "children-display", g_variant_new_string("submenu"));
+
+    GVariantBuilder children;
+    g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
+    g_variant_builder_add_value(&children, make_menu_item(1, "打开 Typevoice 主页"));
+    g_variant_builder_add_value(&children, make_menu_item(2, "开始 / 停止录音"));
+    g_variant_builder_add_value(&children, make_menu_item(3, "", true, true));
+    g_variant_builder_add_value(&children, make_menu_item(4, "偏好设置..."));
+    g_variant_builder_add_value(&children, make_menu_item(5, "选择麦克风"));
+    g_variant_builder_add_value(&children, make_menu_item(6, "", true, true));
+    g_variant_builder_add_value(&children, make_menu_item(7, "版本 1.0.0", false));
+    g_variant_builder_add_value(&children, make_menu_item(8, "退出 Typevoice"));
+
+    return g_variant_new("(u(ia{sv}av))", 1u, 0, &root_props, &children);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -1375,8 +1446,8 @@ void MainWindow::init_status_notifier() {
                 g_variant_builder_init(&empty_pix, G_VARIANT_TYPE("a(iiay)"));
                 return g_variant_new("(sa(iiay)ss)", "", &empty_pix, "Typevoice", "点击打开或隐藏主窗口");
             }
-            if (std::strcmp(prop, "ItemIsMenu") == 0) return g_variant_new_boolean(FALSE);
-            if (std::strcmp(prop, "Menu") == 0) return g_variant_new_object_path("/NO_DBUSMENU");
+            if (std::strcmp(prop, "ItemIsMenu") == 0) return g_variant_new_boolean(TRUE);
+            if (std::strcmp(prop, "Menu") == 0) return g_variant_new_object_path("/MenuBar");
             return nullptr;
         },
         nullptr,
@@ -1391,6 +1462,67 @@ void MainWindow::init_status_notifier() {
         return;
     }
 
+    // Register com.canonical.dbusmenu at /MenuBar (required by Ubuntu GNOME AppIndicators)
+    menu_node_info_ = g_dbus_node_info_new_for_xml(kDbusMenuIntrospectionXml, &err);
+    if (menu_node_info_) {
+        static const GDBusInterfaceVTable menu_vtable = {
+            +[](GDBusConnection*, const gchar*, const gchar*, const gchar*,
+                const gchar* method_name, GVariant* params, GDBusMethodInvocation* inv, gpointer data) {
+                auto* self = static_cast<MainWindow*>(data);
+                if (std::strcmp(method_name, "GetLayout") == 0) {
+                    g_dbus_method_invocation_return_value(inv, build_dbusmenu_layout());
+                } else if (std::strcmp(method_name, "GetGroupProperties") == 0) {
+                    GVariantBuilder empty;
+                    g_variant_builder_init(&empty, G_VARIANT_TYPE("a(ia{sv})"));
+                    g_dbus_method_invocation_return_value(inv, g_variant_new("(a(ia{sv}))", &empty));
+                } else if (std::strcmp(method_name, "AboutToShow") == 0) {
+                    g_dbus_method_invocation_return_value(inv, g_variant_new("(b)", FALSE));
+                } else if (std::strcmp(method_name, "Event") == 0) {
+                    gint32 id = 0;
+                    const gchar* ev = nullptr;
+                    g_variant_get(params, "(isvu)", &id, &ev, nullptr, nullptr);
+                    if (ev && std::strcmp(ev, "clicked") == 0) {
+                        if (id == 1) {
+                            self->select_page("history");
+                            self->present();
+                        } else if (id == 2) {
+                            if (self->on_toggle_record_) self->on_toggle_record_();
+                        } else if (id == 4 || id == 5) {
+                            self->select_page("settings");
+                            self->present();
+                        } else if (id == 8) {
+                            gtk_main_quit();
+                        }
+                    }
+                    g_dbus_method_invocation_return_value(inv, nullptr);
+                } else {
+                    g_dbus_method_invocation_return_value(inv, nullptr);
+                }
+            },
+            +[](GDBusConnection*, const gchar*, const gchar*, const gchar*,
+                const gchar* prop, GError**, gpointer) -> GVariant* {
+                if (std::strcmp(prop, "Version") == 0) return g_variant_new_uint32(3);
+                if (std::strcmp(prop, "TextDirection") == 0) return g_variant_new_string("ltr");
+                if (std::strcmp(prop, "Status") == 0) return g_variant_new_string("normal");
+                if (std::strcmp(prop, "IconThemePath") == 0) {
+                    GVariantBuilder b;
+                    g_variant_builder_init(&b, G_VARIANT_TYPE("as"));
+                    return g_variant_builder_end(&b);
+                }
+                return nullptr;
+            },
+            nullptr,
+            {nullptr},
+        };
+        menu_reg_id_ = g_dbus_connection_register_object(
+            dbus_conn_, "/MenuBar", menu_node_info_->interfaces[0],
+            &menu_vtable, this, nullptr, &err);
+        if (err) {
+            g_error_free(err);
+            err = nullptr;
+        }
+    }
+
     sni_watcher_id_ = g_bus_watch_name_on_connection(
         dbus_conn_, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
         +[](GDBusConnection*, const gchar*, const gchar*, gpointer data) {
@@ -1402,8 +1534,11 @@ void MainWindow::init_status_notifier() {
 void MainWindow::register_with_sni_watcher() {
     if (!dbus_conn_) return;
     std::string well_known = "org.kde.StatusNotifierItem-" + std::to_string(getpid()) + "-1";
-    g_bus_own_name_on_connection(dbus_conn_, well_known.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE,
-                                 nullptr, nullptr, nullptr, nullptr);
+    if (sni_name_id_ == 0) {
+        sni_name_id_ = g_bus_own_name_on_connection(
+            dbus_conn_, well_known.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE,
+            nullptr, nullptr, nullptr, nullptr);
+    }
     g_dbus_connection_call(
         dbus_conn_, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
@@ -1416,9 +1551,21 @@ void MainWindow::cleanup_status_notifier() {
         g_bus_unwatch_name(sni_watcher_id_);
         sni_watcher_id_ = 0;
     }
+    if (sni_name_id_ != 0) {
+        g_bus_unown_name(sni_name_id_);
+        sni_name_id_ = 0;
+    }
+    if (dbus_conn_ && menu_reg_id_ != 0) {
+        g_dbus_connection_unregister_object(dbus_conn_, menu_reg_id_);
+        menu_reg_id_ = 0;
+    }
     if (dbus_conn_ && sni_reg_id_ != 0) {
         g_dbus_connection_unregister_object(dbus_conn_, sni_reg_id_);
         sni_reg_id_ = 0;
+    }
+    if (menu_node_info_) {
+        g_dbus_node_info_unref(menu_node_info_);
+        menu_node_info_ = nullptr;
     }
     if (sni_node_info_) {
         g_dbus_node_info_unref(sni_node_info_);
