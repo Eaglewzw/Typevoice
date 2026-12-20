@@ -1399,15 +1399,38 @@ GtkWidget* MainWindow::build_history_page() {
     gtk_style_context_add_class(gtk_widget_get_style_context(export_btn_), "tv-btn-secondary");
     g_signal_connect(G_OBJECT(export_btn_), "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
         auto* self = static_cast<MainWindow*>(d);
+        GtkWidget* dialog = gtk_file_chooser_dialog_new(
+            "导出听写记录",
+            GTK_WINDOW(self->window_),
+            GTK_FILE_CHOOSER_ACTION_SAVE,
+            "取消", GTK_RESPONSE_CANCEL,
+            "保存", GTK_RESPONSE_ACCEPT,
+            nullptr);
+        gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
         const char* home = std::getenv("HOME");
-        std::string out = home ? (std::string(home) + "/Typevoice_history.md") : "/tmp/Typevoice_history.md";
-        if (export_history_markdown(self->history_, out)) {
-            gtk_button_set_label(btn, "已导出");
-            g_timeout_add(1500, [](gpointer b) -> gboolean {
-                if (GTK_IS_BUTTON(b)) gtk_button_set_label(GTK_BUTTON(b), "导出");
-                return G_SOURCE_REMOVE;
-            }, btn);
+        if (home) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), home);
+        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), "Typevoice_history.md");
+
+        GtkFileFilter* md_filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(md_filter, "Markdown / Text (*.md, *.txt)");
+        gtk_file_filter_add_pattern(md_filter, "*.md");
+        gtk_file_filter_add_pattern(md_filter, "*.txt");
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), md_filter);
+
+        if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+            char* filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+            if (filename) {
+                if (export_history_markdown(self->history_, filename)) {
+                    gtk_button_set_label(btn, "已导出");
+                    g_timeout_add(1800, [](gpointer b) -> gboolean {
+                        if (GTK_IS_BUTTON(b)) gtk_button_set_label(GTK_BUTTON(b), "导出");
+                        return G_SOURCE_REMOVE;
+                    }, btn);
+                }
+                g_free(filename);
+            }
         }
+        gtk_widget_destroy(dialog);
     }), this);
 
     GtkWidget* clear_btn = gtk_button_new_with_label("清空");

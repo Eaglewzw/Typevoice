@@ -9,6 +9,7 @@ STAGE="${ROOT_DIR}/packaging/deb_stage/${PKG_NAME}_${PKG_VER}_${ARCH}"
 OUT_DIR="${ROOT_DIR}/dist"
 OUT_DEB="${OUT_DIR}/${PKG_NAME}_${PKG_VER}_${ARCH}.deb"
 ENGINE_BUILD="${ROOT_DIR}/engine/qwen3-asr.cpp/build"
+LLAMA_SERVER="${ROOT_DIR}/engine/llama.cpp/build/bin/llama-server"
 
 mkdir -p "${OUT_DIR}"
 rm -rf "${STAGE}"
@@ -26,8 +27,11 @@ mkdir -p \
 install -m 0755 "${ROOT_DIR}/app/typevoice" "${STAGE}/usr/bin/typevoice"
 ln -sf typevoice "${STAGE}/usr/bin/qwen3-typeless"
 
-# 2. Install pure C++ inference server & GGML shared libraries (CUDA + CPU auto fallback)
+# 2. Install pure C++ inference server, polisher server & GGML shared libraries
 install -m 0755 "${ROOT_DIR}/server_cpp/typevoice-server" "${STAGE}/usr/bin/typevoice-server"
+if [[ -f "${LLAMA_SERVER}" ]]; then
+    install -m 0755 "${LLAMA_SERVER}" "${STAGE}/usr/bin/typevoice-polisher"
+fi
 cp -a "${ENGINE_BUILD}"/libqwen3-asr.so* "${STAGE}/usr/lib/${PKG_NAME}/"
 cp -a "${ENGINE_BUILD}"/libggml*.so* "${STAGE}/usr/lib/${PKG_NAME}/"
 
@@ -70,15 +74,53 @@ exec /usr/bin/typevoice-server -m "${MODEL_FILE}" "$@"
 EOF
 chmod 0755 "${STAGE}/usr/bin/qwen3-asr-server"
 
+# 4b. Install pure C++ Qwen3-1.7B polisher launcher wrapper
+cat > "${STAGE}/usr/bin/qwen3-polisher-server" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+find_polish_model() {
+    local candidates=(
+        "${TYPEVOICE_POLISH_MODEL:-}"
+        "${HOME}/.local/share/typevoice/models/Qwen3-1.7B-Q8_0.gguf"
+        "/opt/typevoice/models/Qwen3-1.7B-Q8_0.gguf"
+        "/home/verser/Python/Qwen3-ASR/models/Qwen3-1.7B-Q8_0.gguf"
+    )
+    for c in "${candidates[@]}"; do
+        if [[ -n "${c}" && -f "${c}" ]]; then
+            echo "${c}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+MODEL_FILE="$(find_polish_model || true)"
+if [[ -z "${MODEL_FILE}" ]]; then
+    echo "[Typevoice Polisher] 未找到 Qwen3-1.7B-Q8_0.gguf，口语整理服务暂不启动。" >&2
+    exit 0
+fi
+
+exec /usr/bin/typevoice-polisher \
+    -m "${MODEL_FILE}" \
+    --host 127.0.0.1 \
+    --port 8001 \
+    -c 2048 \
+    -ngl 99 \
+    --reasoning-budget 0 \
+    "$@"
+EOF
+chmod 0755 "${STAGE}/usr/bin/qwen3-polisher-server"
+
 # 5. Install one-step setup helper (pure C++, zero Python runtime!)
 cat > "${STAGE}/usr/bin/typevoice-setup" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
 mkdir -p "${HOME}/.local/share/typevoice/models"
-echo "[Typevoice] 启用纯 C++ 后台推理与桌面听写服务..."
+echo "[Typevoice] 启用纯 C++ 语音识别、Qwen3-1.7B 口语整理与桌面听写服务..."
 systemctl --user daemon-reload
-systemctl --user enable --now qwen3-asr-server qwen3-typeless
+systemctl --user enable --now qwen3-asr-server typevoice-polisher qwen3-typeless
 echo "[Typevoice] 已就绪！点击右上角托盘图标或轻按 Right Alt 即可开始语音输入。"
 EOF
 chmod 0755 "${STAGE}/usr/bin/typevoice-setup"
@@ -118,6 +160,21 @@ After=default.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/qwen3-asr-server --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+
+cat > "${STAGE}/usr/lib/systemd/user/typevoice-polisher.service" <<'EOF'
+[Unit]
+Description=Typevoice Local Pure C++ Qwen3-1.7B Text Polisher (llama.cpp)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/qwen3-polisher-server
 Restart=on-failure
 RestartSec=3
 
