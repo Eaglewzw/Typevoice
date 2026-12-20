@@ -38,8 +38,8 @@ cat > "${STAGE}/usr/share/${PKG_NAME}/config.example" <<'EOF'
 # Save to ~/.config/qwen3-typeless/config
 # Global hotkey: ralt (Right Alt), rctrl, f9, f8, super_r, caps
 hotkey=ralt
-# Mode: ptt (hold to speak + double-tap hands-free) or toggle
-mode=ptt
+# Mode: toggle (tap to start, tap again to stop & paste) or ptt (hold to speak)
+mode=toggle
 # Audio backend: pulse (recommended for desktop) or alsa
 backend=pulse
 # Optional device name (for ALSA UGREEN USB mic use: backend=alsa + device=plughw:2,0)

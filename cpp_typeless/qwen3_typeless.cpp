@@ -53,7 +53,7 @@ struct Config {
     std::string device = "";        // e.g. "plughw:2,0" for ALSA USB mic
     std::string server_url = "http://127.0.0.1:8000/transcribe";
     std::string hotkey = "ralt";    // ralt, rctrl, f9, super_r, caps
-    std::string mode = "ptt";       // ptt (hold + double-tap hands-free) or toggle
+    std::string mode = "toggle";    // toggle (tap start / tap stop) or ptt (hold to speak)
     std::string language = "";      // empty = auto-detect
     bool polish = true;             // pass polish=true to server
     bool restore_clipboard = true;  // restore previous clipboard after paste
@@ -376,6 +376,9 @@ private:
 // Sleek Typeless-style bottom-center floating HUD pill
 class HudOverlay {
 public:
+    static constexpr int kWinW = 340;
+    static constexpr int kWinH = 68;  // includes soft shadow padding
+
     void init() {
         win_ = gtk_window_new(GTK_WINDOW_POPUP);
         gtk_window_set_decorated(GTK_WINDOW(win_), FALSE);
@@ -384,7 +387,7 @@ public:
         gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win_), TRUE);
         gtk_window_set_skip_pager_hint(GTK_WINDOW(win_), TRUE);
         gtk_widget_set_app_paintable(win_, TRUE);
-        gtk_widget_set_size_request(win_, 260, 48);
+        gtk_widget_set_size_request(win_, kWinW, kWinH);
 
         GdkScreen* screen = gtk_widget_get_screen(win_);
         GdkVisual* visual = gdk_screen_get_rgba_visual(screen);
@@ -393,15 +396,20 @@ public:
         }
 
         g_signal_connect(G_OBJECT(win_), "draw", G_CALLBACK(on_draw_cb), this);
-        g_timeout_add(45, on_tick_cb, this);
+        g_timeout_add(33, on_tick_cb, this);  // ~30 FPS smooth animation
     }
 
     void set_state(UiState st, const std::string& msg = "") {
         std::lock_guard<std::mutex> lk(mtx_);
+        if ((st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) &&
+            state_ != UiState::RecordingPTT && state_ != UiState::RecordingHandsFree) {
+            rec_start_ = std::chrono::steady_clock::now();
+            bars_.fill(0.0f);
+        }
         state_ = st;
         status_msg_ = msg;
         if (st == UiState::Done || st == UiState::Error) {
-            auto_hide_ticks_ = 28;  // ~1.25s
+            auto_hide_ticks_ = 36;  // ~1.2s
         } else {
             auto_hide_ticks_ = 0;
         }
@@ -442,11 +450,13 @@ private:
         }
 
         float rms = rms_src_ ? rms_src_->load() : 0.0f;
+        float level = std::min(1.0f, std::pow(rms * 16.0f, 0.75f));
+        // Shift waveform from center outward / left-to-right with smooth decay
         for (size_t i = 0; i + 1 < bars_.size(); ++i) {
-            bars_[i] = bars_[i + 1];
+            bars_[i] = bars_[i] * 0.35f + bars_[i + 1] * 0.65f;
         }
-        bars_.back() = std::min(1.0f, rms * 14.0f);
-        phase_ += 0.25;
+        bars_.back() = bars_.back() * 0.3f + level * 0.7f;
+        phase_ += 0.22;
         gtk_widget_queue_draw(win_);
     }
 
@@ -456,8 +466,8 @@ private:
         if (!mon) mon = gdk_display_get_monitor(display, 0);
         GdkRectangle geom{};
         gdk_monitor_get_geometry(mon, &geom);
-        int x = geom.x + (geom.width - 260) / 2;
-        int y = geom.y + geom.height - 96;
+        int x = geom.x + (geom.width - kWinW) / 2;
+        int y = geom.y + geom.height - kWinH - 44;
         gtk_window_move(GTK_WINDOW(win_), x, y);
     }
 
@@ -467,73 +477,154 @@ private:
         return FALSE;
     }
 
-    void draw(GtkWidget* widget, cairo_t* cr) {
-        int w = gtk_widget_get_allocated_width(widget);
-        int h = gtk_widget_get_allocated_height(widget);
+    static void draw_rounded_pill(cairo_t* cr, double x, double y, double w, double h) {
+        double r = h / 2.0;
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, M_PI / 2);
+        cairo_arc(cr, x + r, y + r, r, M_PI / 2, 3 * M_PI / 2);
+        cairo_close_path(cr);
+    }
 
-        // Clear transparent background
+    void draw(GtkWidget* widget, cairo_t* cr) {
+        const double w = gtk_widget_get_allocated_width(widget);
+        const double h = gtk_widget_get_allocated_height(widget);
+
+        // Clear transparent canvas
         cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
         cairo_set_source_rgba(cr, 0, 0, 0, 0);
         cairo_paint(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
-        // Rounded pill background
-        double r = h / 2.0;
-        cairo_new_sub_path(cr);
-        cairo_arc(cr, w - r, r, r - 1.0, -M_PI / 2, M_PI / 2);
-        cairo_arc(cr, r, r, r - 1.0, M_PI / 2, 3 * M_PI / 2);
-        cairo_close_path(cr);
-        cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.92);
+        const double pad_x = 12.0;
+        const double pad_y = 8.0;
+        const double pw = w - pad_x * 2.0;
+        const double ph = h - pad_y * 2.0;
+        const double cy = pad_y + ph / 2.0;
+
+        // Soft layered drop shadow
+        for (int s = 3; s >= 1; --s) {
+            draw_rounded_pill(cr, pad_x - s, pad_y + s * 1.4, pw + s * 2.0, ph);
+            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.10 * (4 - s) / 3.0);
+            cairo_fill(cr);
+        }
+
+        // Main dark glass pill body
+        draw_rounded_pill(cr, pad_x, pad_y, pw, ph);
+        cairo_pattern_t* bg = cairo_pattern_create_linear(0, pad_y, 0, pad_y + ph);
+        cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.13, 0.13, 0.16, 0.96);
+        cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.08, 0.08, 0.10, 0.96);
+        cairo_set_source(cr, bg);
         cairo_fill_preserve(cr);
-        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
-        cairo_set_line_width(cr, 1.2);
+        cairo_pattern_destroy(bg);
+
+        // Subtle crisp rim border
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.16);
+        cairo_set_line_width(cr, 1.0);
         cairo_stroke(cr);
 
         UiState st;
         std::string msg;
+        std::chrono::steady_clock::time_point rec_start;
         {
             std::lock_guard<std::mutex> lk(mtx_);
             st = state_;
             msg = status_msg_;
+            rec_start = rec_start_;
         }
 
-        // Status indicator dot
+        const double icon_x = pad_x + 26.0;
+
         if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
-            double pulse = 0.65 + 0.35 * std::sin(phase_);
-            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
-            cairo_set_source_rgba(cr, 0.96, 0.26, 0.28, pulse);
+            // Soft breathing crimson halo + solid dot
+            double pulse = 0.5 + 0.5 * std::sin(phase_);
+            cairo_arc(cr, icon_x, cy, 8.5 + pulse * 3.5, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.96, 0.25, 0.30, 0.18 + 0.14 * pulse);
             cairo_fill(cr);
 
-            // Live audio waveform bars on right side
-            double start_x = w - 84.0;
+            cairo_arc(cr, icon_x, cy, 5.5, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.98, 0.27, 0.32, 1.0);
+            cairo_fill(cr);
+
+            // Elapsed mm:ss timer
+            int elapsed = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - rec_start).count());
+            char tbuf[16];
+            std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", elapsed / 60, elapsed % 60);
+
+            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 13.0);
+            cairo_set_source_rgba(cr, 0.96, 0.96, 0.98, 0.98);
+            cairo_move_to(cr, icon_x + 17.0, cy + 4.5);
+            cairo_show_text(cr, msg.c_str());
+
+            cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+            cairo_set_font_size(cr, 11.5);
+            cairo_set_source_rgba(cr, 0.68, 0.70, 0.76, 0.92);
+            cairo_move_to(cr, icon_x + 90.0, cy + 4.0);
+            cairo_show_text(cr, tbuf);
+
+            // Smooth rounded-cap 16-bar live audio waveform on right
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_width(cr, 3.0);
+            const double start_x = pad_x + pw - 22.0 - static_cast<double>(bars_.size() - 1) * 6.0;
             for (size_t i = 0; i < bars_.size(); ++i) {
-                double bh = 4.0 + bars_[i] * 22.0;
-                double bx = start_x + static_cast<double>(i) * 5.5;
-                double by = (h - bh) / 2.0;
-                cairo_set_source_rgba(cr, 0.96, 0.36, 0.38, 0.90);
-                cairo_rectangle(cr, bx, by, 3.0, bh);
-                cairo_fill(cr);
+                double env = 0.55 + 0.45 * std::sin(M_PI * static_cast<double>(i) / static_cast<double>(bars_.size() - 1));
+                double bh = std::max(3.5, bars_[i] * 24.0 * env);
+                double bx = start_x + static_cast<double>(i) * 6.0;
+                cairo_set_source_rgba(cr, 0.98, 0.36, 0.40, 0.55 + 0.45 * bars_[i]);
+                cairo_move_to(cr, bx, cy - bh / 2.0);
+                cairo_line_to(cr, bx, cy + bh / 2.0);
+                cairo_stroke(cr);
             }
         } else if (st == UiState::Processing) {
-            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
-            cairo_set_source_rgba(cr, 0.28, 0.62, 0.98, 0.95);
-            cairo_fill(cr);
-        } else if (st == UiState::Done) {
-            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
-            cairo_set_source_rgba(cr, 0.22, 0.84, 0.48, 0.95);
-            cairo_fill(cr);
-        } else if (st == UiState::Error) {
-            cairo_arc(cr, 24, h / 2.0, 6.0, 0, 2 * M_PI);
-            cairo_set_source_rgba(cr, 0.98, 0.62, 0.18, 0.95);
-            cairo_fill(cr);
-        }
+            // Animated rotating sky-blue arc spinner
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_width(cr, 2.5);
+            cairo_arc(cr, icon_x, cy, 7.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.22, 0.74, 0.97, 0.22);
+            cairo_stroke(cr);
 
-        // Label text
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 13.5);
-        cairo_set_source_rgba(cr, 0.96, 0.96, 0.98, 0.98);
-        cairo_move_to(cr, 40, h / 2.0 + 5.0);
-        cairo_show_text(cr, msg.c_str());
+            cairo_arc(cr, icon_x, cy, 7.0, phase_ * 1.8, phase_ * 1.8 + M_PI * 1.15);
+            cairo_set_source_rgba(cr, 0.22, 0.74, 0.97, 0.98);
+            cairo_stroke(cr);
+
+            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 13.5);
+            cairo_set_source_rgba(cr, 0.94, 0.96, 0.99, 0.98);
+            cairo_move_to(cr, icon_x + 18.0, cy + 5.0);
+            cairo_show_text(cr, msg.c_str());
+        } else if (st == UiState::Done) {
+            // Emerald circle + crisp checkmark
+            cairo_arc(cr, icon_x, cy, 8.0, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.13, 0.77, 0.37, 0.95);
+            cairo_fill(cr);
+
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+            cairo_set_line_width(cr, 2.0);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
+            cairo_move_to(cr, icon_x - 3.5, cy + 0.2);
+            cairo_line_to(cr, icon_x - 0.8, cy + 3.0);
+            cairo_line_to(cr, icon_x + 4.0, cy - 2.6);
+            cairo_stroke(cr);
+
+            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 13.0);
+            cairo_set_source_rgba(cr, 0.94, 0.98, 0.95, 0.98);
+            cairo_move_to(cr, icon_x + 18.0, cy + 4.5);
+            cairo_show_text(cr, msg.c_str());
+        } else if (st == UiState::Error) {
+            cairo_arc(cr, icon_x, cy, 7.5, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.96, 0.62, 0.05, 0.95);
+            cairo_fill(cr);
+
+            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 13.0);
+            cairo_set_source_rgba(cr, 0.99, 0.95, 0.88, 0.98);
+            cairo_move_to(cr, icon_x + 18.0, cy + 4.5);
+            cairo_show_text(cr, msg.c_str());
+        }
     }
 
     GtkWidget* win_ = nullptr;
@@ -541,8 +632,9 @@ private:
     UiState state_ = UiState::Hidden;
     std::string status_msg_;
     int auto_hide_ticks_ = 0;
+    std::chrono::steady_clock::time_point rec_start_{};
     std::atomic<float>* rms_src_ = nullptr;
-    std::array<float, 12> bars_{};
+    std::array<float, 16> bars_{};
     double phase_ = 0.0;
 };
 
@@ -664,11 +756,11 @@ bool is_any_keycode_physically_down(Display* dpy, const std::vector<KeyCode>& co
 }
 
 void print_usage(const char* prog) {
-    std::cout << "Qwen3-Typeless: Local Push-to-Talk & Hands-Free Voice Dictation (X11)\n\n"
+    std::cout << "Typevoice (Qwen3-Typeless): Local Voice Dictation (X11)\n\n"
               << "Usage: " << prog << " [options]\n"
               << "  --hotkey <key>       Global trigger key: ralt (default), rctrl, f9, f8, super_r, caps\n"
-              << "  --mode <ptt|toggle>  ptt = hold to speak + double-tap hands-free (default)\n"
-              << "                       toggle = tap once to start, tap again to stop\n"
+              << "  --mode <toggle|ptt>  toggle = tap once to start, tap again to stop & paste (default)\n"
+              << "                       ptt = hold to speak + double-tap hands-free\n"
               << "  --backend <pulse|alsa> Audio backend (default: pulse)\n"
               << "  --device <name>      Audio device (e.g. plughw:2,0 for UGREEN USB mic)\n"
               << "  --server <url>       Local ASR server URL (default: http://127.0.0.1:8000/transcribe)\n"
@@ -856,12 +948,15 @@ int main(int argc, char** argv) {
                     key_down = true;
                     if (!recorder.is_recording()) {
                         recorder.start(cfg, &live_rms);
-                        hud.set_state(UiState::RecordingHandsFree, "聆听中...");
+                        hud.set_state(UiState::RecordingHandsFree, "聆听中");
                     } else {
                         auto pcm = recorder.stop_and_take();
                         finish_and_transcribe(std::move(pcm));
                     }
-                } else if (evtype == XI_RawKeyRelease) {
+                } else if (evtype == XI_RawKeyRelease && key_down) {
+                    if (is_any_keycode_physically_down(dpy, target_codes)) {
+                        continue;
+                    }
                     key_down = false;
                 }
             } else {
