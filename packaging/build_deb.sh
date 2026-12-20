@@ -58,7 +58,7 @@ EOF
 cat > "${STAGE}/usr/share/applications/${PKG_NAME}.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Qwen3 Typeless
+Name=Typevoice
 Comment=Local AI Voice Dictation powered by Qwen3-ASR-1.7B
 Exec=/usr/bin/qwen3-typeless
 Icon=audio-input-microphone
