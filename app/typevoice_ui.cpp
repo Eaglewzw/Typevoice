@@ -694,8 +694,9 @@ void MainWindow::init(Config* cfg,
 
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(window_), "Typevoice");
-    gtk_window_set_default_size(GTK_WINDOW(window_), 660, 480);
-    gtk_widget_set_size_request(window_, 620, 440);
+    // Golden ratio ~1.618:1 (840 x 520)
+    gtk_window_set_default_size(GTK_WINDOW(window_), 840, 520);
+    gtk_widget_set_size_request(window_, 720, 445);
     gtk_window_set_position(GTK_WINDOW(window_), GTK_WIN_POS_CENTER);
     gtk_style_context_add_class(gtk_widget_get_style_context(window_), "tv-window");
 
@@ -739,7 +740,7 @@ void MainWindow::init(Config* cfg,
 
 GtkWidget* MainWindow::build_sidebar() {
     GtkWidget* side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_size_request(side, 176, -1);
+    gtk_widget_set_size_request(side, 168, -1);
     gtk_container_set_border_width(GTK_CONTAINER(side), 14);
     gtk_style_context_add_class(gtk_widget_get_style_context(side), "tv-sidebar");
 
@@ -867,6 +868,8 @@ GtkWidget* MainWindow::build_history_page() {
     // Scrollable history list
     GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll), FALSE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
     history_list_box_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_add(GTK_CONTAINER(scroll), history_list_box_);
     gtk_box_pack_start(GTK_BOX(page), scroll, TRUE, TRUE, 0);
@@ -877,6 +880,8 @@ GtkWidget* MainWindow::build_history_page() {
 GtkWidget* MainWindow::build_settings_page() {
     GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll), FALSE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
 
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
     gtk_container_set_border_width(GTK_CONTAINER(page), 20);
@@ -1396,12 +1401,13 @@ void MainWindow::init_status_notifier() {
 
 void MainWindow::register_with_sni_watcher() {
     if (!dbus_conn_) return;
-    const gchar* unique_name = g_dbus_connection_get_unique_name(dbus_conn_);
-    if (!unique_name) return;
+    std::string well_known = "org.kde.StatusNotifierItem-" + std::to_string(getpid()) + "-1";
+    g_bus_own_name_on_connection(dbus_conn_, well_known.c_str(), G_BUS_NAME_OWNER_FLAGS_NONE,
+                                 nullptr, nullptr, nullptr, nullptr);
     g_dbus_connection_call(
         dbus_conn_, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
-        g_variant_new("(s)", unique_name), nullptr, G_DBUS_CALL_FLAGS_NONE,
+        g_variant_new("(s)", well_known.c_str()), nullptr, G_DBUS_CALL_FLAGS_NONE,
         2000, nullptr, nullptr, nullptr);
 }
 
