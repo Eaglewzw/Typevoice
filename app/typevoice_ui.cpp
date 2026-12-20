@@ -1551,8 +1551,13 @@ GtkWidget* MainWindow::build_history_page() {
             "保存", GTK_RESPONSE_ACCEPT,
             nullptr);
         gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
-        const char* home = std::getenv("HOME");
-        if (home) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), home);
+        const char* project_dir = "/home/verser/Python/Qwen3-ASR";
+        if (access(project_dir, W_OK) == 0) {
+            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), project_dir);
+        } else {
+            const char* home = std::getenv("HOME");
+            if (home) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), home);
+        }
         gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), "Typevoice_history.md");
 
         GtkFileFilter* md_filter = gtk_file_filter_new();
