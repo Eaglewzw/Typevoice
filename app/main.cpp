@@ -87,7 +87,9 @@ void print_usage(const char* prog) {
 }
 
 struct ManagedServices {
+    std::mutex pids_mtx;
     std::vector<pid_t> pids;
+    bool is_local = false;
 
     void spawn_if_executable(const char* path) {
         if (access(path, X_OK) != 0) return;
@@ -97,32 +99,51 @@ struct ManagedServices {
             execl(path, path, static_cast<char*>(nullptr));
             _exit(127);
         } else if (pid > 0) {
-            pids.push_back(pid);
+            {
+                std::lock_guard<std::mutex> lk(pids_mtx);
+                pids.push_back(pid);
+            }
             std::cout << "[Typevoice] Auto-started background service: " << path << " (pid=" << pid << ")" << std::endl;
         }
     }
 
     void ensure_running(const Config& cfg) {
-        if (cfg.server_url.find("127.0.0.1") == std::string::npos &&
-            cfg.server_url.find("localhost") == std::string::npos) {
-            return;
-        }
-        // When launched by systemd (qwen3-typeless.service), systemd already manages
-        // qwen3-asr-server.service and typevoice-polisher.service — do not race them.
+        is_local = (cfg.server_url.find("127.0.0.1") != std::string::npos ||
+                    cfg.server_url.find("localhost") != std::string::npos);
+        if (!is_local) return;
+
+        // When launched by systemd (qwen3-typeless.service), systemd Wants= already starts
+        // qwen3-asr-server.service and typevoice-polisher.service together with Typevoice.
         if (std::getenv("INVOCATION_ID") != nullptr) {
             return;
         }
-        if (!check_server_health(cfg.server_url)) {
-            spawn_if_executable("/usr/bin/qwen3-asr-server");
-        }
-        if (!check_server_health("http://127.0.0.1:8001/health")) {
-            spawn_if_executable("/usr/bin/qwen3-polisher-server");
-        }
+
+        // Launched from desktop icon or terminal: start both backend services asynchronously
+        // so the window appears immediately while models load (~0.9s).
+        std::string server_url = cfg.server_url;
+        std::thread([this, server_url]() {
+            int rc = std::system("systemctl --user start qwen3-asr-server typevoice-polisher >/dev/null 2>&1");
+            if (rc != 0) {
+                if (!check_server_health(server_url)) {
+                    spawn_if_executable("/usr/bin/qwen3-asr-server");
+                }
+                if (!check_server_health("http://127.0.0.1:8001/health")) {
+                    spawn_if_executable("/usr/bin/qwen3-polisher-server");
+                }
+            }
+        }).detach();
     }
 
     void stop_all() {
+        if (is_local) {
+            // Stop systemd-managed ASR & polisher services together with Typevoice to free all VRAM/RAM
+            int rc = std::system("systemctl --user stop qwen3-asr-server typevoice-polisher >/dev/null 2>&1");
+            (void)rc;
+        }
+        std::lock_guard<std::mutex> lk(pids_mtx);
         for (pid_t pid : pids) {
             if (pid > 0) {
+                kill(-pid, SIGTERM);
                 kill(pid, SIGTERM);
                 waitpid(pid, nullptr, WNOHANG);
             }

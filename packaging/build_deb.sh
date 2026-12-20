@@ -135,7 +135,8 @@ set -euo pipefail
 mkdir -p "${HOME}/.local/share/typevoice/models"
 echo "[Typevoice] 启用纯 C++ 语音识别、Qwen3-1.7B 口语整理与桌面听写服务..."
 systemctl --user daemon-reload
-systemctl --user enable --now qwen3-asr-server typevoice-polisher qwen3-typeless
+systemctl --user disable qwen3-asr-server typevoice-polisher >/dev/null 2>&1 || true
+systemctl --user enable --now qwen3-typeless
 echo "[Typevoice] 已就绪！点击右上角托盘图标或轻按 Right Alt 即可开始语音输入。"
 EOF
 chmod 0755 "${STAGE}/usr/bin/typevoice-setup"
@@ -166,10 +167,11 @@ Terminal=false
 Categories=Utility;AudioVideo;
 EOF
 
-# 8. Systemd user services
+# 8. Systemd user services (bound to Typevoice lifecycle: start & stop together)
 cat > "${STAGE}/usr/lib/systemd/user/qwen3-asr-server.service" <<'EOF'
 [Unit]
 Description=Typevoice Local Pure C++ Qwen3-ASR-1.7B Server (GGML CUDA/CPU)
+PartOf=qwen3-typeless.service
 After=default.target
 
 [Service]
@@ -177,14 +179,12 @@ Type=simple
 ExecStart=/usr/bin/qwen3-asr-server --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=3
-
-[Install]
-WantedBy=default.target
 EOF
 
 cat > "${STAGE}/usr/lib/systemd/user/typevoice-polisher.service" <<'EOF'
 [Unit]
 Description=Typevoice Local Pure C++ Qwen3-1.7B Text Polisher (llama.cpp)
+PartOf=qwen3-typeless.service
 After=default.target
 
 [Service]
@@ -192,16 +192,13 @@ Type=simple
 ExecStart=/usr/bin/qwen3-polisher-server
 Restart=on-failure
 RestartSec=3
-
-[Install]
-WantedBy=default.target
 EOF
 
 cat > "${STAGE}/usr/lib/systemd/user/qwen3-typeless.service" <<'EOF'
 [Unit]
 Description=Typevoice Global Voice Dictation (X11)
-After=graphical-session.target qwen3-asr-server.service
-Wants=qwen3-asr-server.service
+After=graphical-session.target
+Wants=qwen3-asr-server.service typevoice-polisher.service
 
 [Service]
 Type=simple
@@ -245,7 +242,7 @@ fi
 if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
     USER_UID="$(id -u "${SUDO_USER}" 2>/dev/null || true)"
     if [[ -n "${USER_UID}" && -S "/run/user/${USER_UID}/bus" ]]; then
-        su - "${SUDO_USER}" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user daemon-reload && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user enable --now qwen3-asr-server typevoice-polisher qwen3-typeless && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user restart qwen3-asr-server typevoice-polisher qwen3-typeless" >/dev/null 2>&1 || true
+        su - "${SUDO_USER}" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user daemon-reload && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user disable qwen3-asr-server typevoice-polisher >/dev/null 2>&1 || true; XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user enable --now qwen3-typeless && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user restart qwen3-typeless qwen3-asr-server typevoice-polisher" >/dev/null 2>&1 || true
     fi
 fi
 
