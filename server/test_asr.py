@@ -18,8 +18,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--model",
-        default=str(Path(__file__).resolve().parent / "Qwen3-ASR-1.7B"),
-        help="Local model directory (default: ./Qwen3-ASR-1.7B)",
+        default=str(Path(__file__).resolve().parent.parent / "models" / "Qwen3-ASR-1.7B"),
+        help="Local model directory (default: ./models/Qwen3-ASR-1.7B)",
     )
     parser.add_argument(
         "--language",

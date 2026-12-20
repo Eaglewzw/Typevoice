@@ -652,8 +652,8 @@ std::string MainWindow::find_icon_path() const {
     static const char* kCandidates[] = {
         "/usr/share/icons/hicolor/256x256/apps/typevoice.png",
         "/usr/share/pixmaps/typevoice.png",
-        "./assets/typevoice-icon.png",
-        "/home/verser/Python/Qwen3-ASR/assets/typevoice-icon.png",
+        "./assets/icon.png",
+        "/home/verser/Python/Qwen3-ASR/assets/icon.png",
     };
     for (const char* p : kCandidates) {
         if (access(p, R_OK) == 0) return p;

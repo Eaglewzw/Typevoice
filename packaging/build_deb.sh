@@ -6,8 +6,10 @@ PKG_NAME="typevoice"
 PKG_VER="1.0.0"
 ARCH="amd64"
 STAGE="${ROOT_DIR}/packaging/deb_stage/${PKG_NAME}_${PKG_VER}_${ARCH}"
-OUT_DEB="${ROOT_DIR}/${PKG_NAME}_${PKG_VER}_${ARCH}.deb"
+OUT_DIR="${ROOT_DIR}/dist"
+OUT_DEB="${OUT_DIR}/${PKG_NAME}_${PKG_VER}_${ARCH}.deb"
 
+mkdir -p "${OUT_DIR}"
 rm -rf "${STAGE}"
 mkdir -p \
     "${STAGE}/DEBIAN" \
@@ -18,54 +20,63 @@ mkdir -p \
     "${STAGE}/usr/share/pixmaps" \
     "${STAGE}/usr/lib/systemd/user"
 
-# Install app icon if present
-if [[ -f "${ROOT_DIR}/assets/typevoice-icon.png" ]]; then
-    install -m 0644 "${ROOT_DIR}/assets/typevoice-icon.png" "${STAGE}/usr/share/icons/hicolor/256x256/apps/typevoice.png"
-    install -m 0644 "${ROOT_DIR}/assets/typevoice-icon.png" "${STAGE}/usr/share/pixmaps/typevoice.png"
+# Install compiled C++ binary + legacy symlink
+install -m 0755 "${ROOT_DIR}/app/typevoice" "${STAGE}/usr/bin/typevoice"
+ln -sf typevoice "${STAGE}/usr/bin/qwen3-typeless"
+
+# Install app icon
+if [[ -f "${ROOT_DIR}/assets/icon.png" ]]; then
+    install -m 0644 "${ROOT_DIR}/assets/icon.png" "${STAGE}/usr/share/icons/hicolor/256x256/apps/typevoice.png"
+    install -m 0644 "${ROOT_DIR}/assets/icon.png" "${STAGE}/usr/share/pixmaps/typevoice.png"
 fi
 
-# Install compiled C++ binaries + backward-compatible symlink
-install -m 0755 "${ROOT_DIR}/cpp_typeless/qwen3-typeless" "${STAGE}/usr/bin/typevoice"
-ln -sf typevoice "${STAGE}/usr/bin/qwen3-typeless"
-install -m 0755 "${ROOT_DIR}/cpp_realtime/realtime_asr" "${STAGE}/usr/bin/qwen3-asr-realtime"
+# Install Python inference server
+install -m 0644 "${ROOT_DIR}/server/asr_server.py" "${STAGE}/usr/share/${PKG_NAME}/asr_server.py"
 
-# Install Python server script
-install -m 0644 "${ROOT_DIR}/asr_server.py" "${STAGE}/usr/share/${PKG_NAME}/asr_server.py"
-
-# Install server launcher wrapper with auto-discovery
+# Install smart server launcher wrapper (auto-discovers venv & model, CUDA/CPU auto fallback)
 cat > "${STAGE}/usr/bin/qwen3-asr-server" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-SEARCH_DIRS=(
-    "${HOME}/.local/share/typevoice"
-    "/opt/typevoice"
-    "/home/verser/Python/Qwen3-ASR"
-)
-
-VENV_PY="${QWEN3_ASR_VENV:-}"
-if [[ -z "${VENV_PY}" ]]; then
-    for d in "${SEARCH_DIRS[@]}"; do
-        if [[ -x "${d}/.venv/bin/python" ]]; then
-            VENV_PY="${d}/.venv/bin/python"
-            break
+find_venv_py() {
+    local candidates=(
+        "${QWEN3_ASR_VENV:-}"
+        "${HOME}/.local/share/typevoice/.venv/bin/python"
+        "/opt/typevoice/.venv/bin/python"
+        "/home/verser/Python/Qwen3-ASR/.venv/bin/python"
+    )
+    for c in "${candidates[@]}"; do
+        if [[ -n "${c}" && -x "${c}" ]]; then
+            echo "${c}"
+            return 0
         fi
     done
-fi
+    return 1
+}
 
-MODEL_DIR="${QWEN3_ASR_MODEL:-}"
-if [[ -z "${MODEL_DIR}" ]]; then
-    for d in "${SEARCH_DIRS[@]}"; do
-        if [[ -d "${d}/Qwen3-ASR-1.7B" ]]; then
-            MODEL_DIR="${d}/Qwen3-ASR-1.7B"
-            break
+find_model_dir() {
+    local candidates=(
+        "${QWEN3_ASR_MODEL:-}"
+        "${HOME}/.local/share/typevoice/models/Qwen3-ASR-1.7B"
+        "${HOME}/.local/share/typevoice/Qwen3-ASR-1.7B"
+        "/opt/typevoice/models/Qwen3-ASR-1.7B"
+        "/home/verser/Python/Qwen3-ASR/models/Qwen3-ASR-1.7B"
+        "/home/verser/Python/Qwen3-ASR/Qwen3-ASR-1.7B"
+    )
+    for c in "${candidates[@]}"; do
+        if [[ -n "${c}" && -d "${c}" ]]; then
+            echo "${c}"
+            return 0
         fi
     done
-fi
+    return 1
+}
 
-if [[ -z "${VENV_PY}" || ! -x "${VENV_PY}" || -z "${MODEL_DIR}" || ! -d "${MODEL_DIR}" ]]; then
-    echo "[Typevoice] Python runtime or Qwen3-ASR-1.7B model not initialized yet." >&2
-    echo "[Typevoice] Run 'typevoice-setup' to automatically download and configure them." >&2
+VENV_PY="$(find_venv_py || true)"
+MODEL_DIR="$(find_model_dir || true)"
+
+if [[ -z "${VENV_PY}" || -z "${MODEL_DIR}" ]]; then
+    echo "[Typevoice] 未找到本地 Python 环境或 Qwen3-ASR-1.7B 权重，请先运行: typevoice-setup" >&2
     exit 1
 fi
 
@@ -73,110 +84,65 @@ exec "${VENV_PY}" /usr/share/typevoice/asr_server.py --model "${MODEL_DIR}" "$@"
 EOF
 chmod 0755 "${STAGE}/usr/bin/qwen3-asr-server"
 
-# Install zero-friction bootstrap script
+# Install zero-friction one-step setup helper
 cat > "${STAGE}/usr/bin/typevoice-setup" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
 DATA_DIR="${HOME}/.local/share/typevoice"
-SEARCH_DIRS=(
-    "${DATA_DIR}"
-    "/opt/typevoice"
-    "/home/verser/Python/Qwen3-ASR"
-)
+mkdir -p "${DATA_DIR}/models"
 
-mkdir -p "${DATA_DIR}"
-
-# 1. Discover or create Python 3.12 virtualenv
-VENV_PY="${QWEN3_ASR_VENV:-}"
-if [[ -z "${VENV_PY}" ]]; then
-    for d in "${SEARCH_DIRS[@]}"; do
-        if [[ -x "${d}/.venv/bin/python" ]]; then
-            VENV_PY="${d}/.venv/bin/python"
-            break
-        fi
+find_existing_venv() {
+    for p in "${QWEN3_ASR_VENV:-}" "${DATA_DIR}/.venv/bin/python" "/opt/typevoice/.venv/bin/python" "/home/verser/Python/Qwen3-ASR/.venv/bin/python"; do
+        [[ -n "${p}" && -x "${p}" ]] && echo "${p}" && return 0
     done
-fi
+    return 1
+}
 
-if [[ -z "${VENV_PY}" || ! -x "${VENV_PY}" ]]; then
-    echo "[Typevoice] Setting up Python 3.12 environment in ${DATA_DIR}/.venv ..."
-    export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
+find_existing_model() {
+    for p in "${QWEN3_ASR_MODEL:-}" "${DATA_DIR}/models/Qwen3-ASR-1.7B" "${DATA_DIR}/Qwen3-ASR-1.7B" "/opt/typevoice/models/Qwen3-ASR-1.7B" "/home/verser/Python/Qwen3-ASR/models/Qwen3-ASR-1.7B"; do
+        [[ -n "${p}" && -f "${p}/config.json" ]] && echo "${p}" && return 0
+    done
+    return 1
+}
+
+if ! find_existing_venv >/dev/null; then
+    echo "[Typevoice] 正在准备独立 Python 环境..."
     if ! command -v uv >/dev/null 2>&1; then
-        echo "[Typevoice] Installing uv ..."
         curl -LsSf https://astral.sh/uv/install.sh | sh
-        export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
+        export PATH="${HOME}/.local/bin:${PATH}"
     fi
     uv venv --python 3.12 "${DATA_DIR}/.venv"
-    VENV_PY="${DATA_DIR}/.venv/bin/python"
-    echo "[Typevoice] Installing qwen-asr and server dependencies ..."
-    uv pip install --python "${VENV_PY}" qwen-asr fastapi uvicorn requests numpy
-else
-    echo "[Typevoice] Found existing Python environment: ${VENV_PY}"
+    uv pip install --python "${DATA_DIR}/.venv/bin/python" -U qwen-asr fastapi uvicorn requests numpy
 fi
 
-# 2. Discover or download Qwen3-ASR-1.7B model
-MODEL_DIR="${QWEN3_ASR_MODEL:-}"
-if [[ -z "${MODEL_DIR}" ]]; then
-    for d in "${SEARCH_DIRS[@]}"; do
-        if [[ -d "${d}/Qwen3-ASR-1.7B" ]] && [[ -n "$(ls -A "${d}/Qwen3-ASR-1.7B" 2>/dev/null)" ]]; then
-            MODEL_DIR="${d}/Qwen3-ASR-1.7B"
-            break
-        fi
-    done
-fi
-
-if [[ -z "${MODEL_DIR}" || ! -d "${MODEL_DIR}" ]]; then
-    MODEL_DIR="${DATA_DIR}/Qwen3-ASR-1.7B"
-    echo "[Typevoice] Downloading Qwen/Qwen3-ASR-1.7B to ${MODEL_DIR} ..."
-    if ! HF_HUB_DISABLE_XET=1 "${VENV_PY}" -c "
-from huggingface_hub import snapshot_download
-snapshot_download(repo_id='Qwen/Qwen3-ASR-1.7B', local_dir='${MODEL_DIR}')
-"; then
-        echo "[Typevoice] Hugging Face download failed; trying ModelScope ..."
-        export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
-        if command -v uv >/dev/null 2>&1; then
-            uv pip install --python "${VENV_PY}" modelscope
-        else
-            "${VENV_PY}" -m pip install modelscope
-        fi
-        "${VENV_PY}" -c "
-from modelscope.hub.snapshot_download import snapshot_download
-snapshot_download('Qwen/Qwen3-ASR-1.7B', local_dir='${MODEL_DIR}')
-"
+if ! find_existing_model >/dev/null; then
+    echo "[Typevoice] 正在下载 Qwen3-ASR-1.7B 权重 (~4.4GB)..."
+    TARGET="${DATA_DIR}/models/Qwen3-ASR-1.7B"
+    if command -v hf >/dev/null 2>&1; then
+        ALL_PROXY= all_proxy= HF_HUB_DISABLE_XET=1 hf download Qwen/Qwen3-ASR-1.7B --local-dir "${TARGET}"
+    else
+        "${DATA_DIR}/.venv/bin/python" -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen3-ASR-1.7B', local_dir='${TARGET}')"
     fi
-else
-    echo "[Typevoice] Found existing model: ${MODEL_DIR}"
 fi
 
-# 3. Enable and start user systemd services
-if command -v systemctl >/dev/null 2>&1; then
-    echo "[Typevoice] Enabling and starting user services ..."
-    systemctl --user daemon-reload || true
-    systemctl --user enable --now qwen3-asr-server qwen3-typeless
-fi
-
-echo "[Typevoice] Setup complete! Launch 'typevoice' or press Right Alt to dictate."
+echo "[Typevoice] 启动用户级后台服务..."
+systemctl --user daemon-reload
+systemctl --user enable --now qwen3-asr-server qwen3-typeless
+echo "[Typevoice] 初始化完成！点击右上角托盘图标或按 Right Alt 即可使用。"
 EOF
 chmod 0755 "${STAGE}/usr/bin/typevoice-setup"
 
 # Example user config
 cat > "${STAGE}/usr/share/${PKG_NAME}/config.example" <<'EOF'
 # Save to ~/.config/qwen3-typeless/config
-# Global hotkey: ralt (Right Alt), rctrl, f9, f8, super_r, caps
 hotkey=ralt
-# Mode: toggle (tap to start, tap again to stop & paste) or ptt (hold to speak)
 mode=toggle
-# Audio backend: pulse (recommended for desktop) or alsa
 backend=pulse
-# Optional device name (for ALSA UGREEN USB mic use: backend=alsa + device=plughw:2,0)
 device=
-# Local Qwen3-ASR server URL
 server_url=http://127.0.0.1:8000/transcribe
-# Force language (leave empty for auto-detect)
 language=
-# AI text polishing (if server started with --llm-url & --llm-model)
 polish=true
-# Restore previous clipboard content after pasting
 restore_clipboard=true
 EOF
 
@@ -185,17 +151,17 @@ cat > "${STAGE}/usr/share/applications/${PKG_NAME}.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Typevoice
-Comment=Local AI Voice Dictation powered by Qwen3-ASR-1.7B
+Comment=Local Voice Dictation powered by Qwen3-ASR-1.7B
 Exec=/usr/bin/typevoice
 Icon=typevoice
 Terminal=false
 Categories=Utility;AudioVideo;
 EOF
 
-# Systemd user service for local GPU ASR server
+# Systemd user services
 cat > "${STAGE}/usr/lib/systemd/user/qwen3-asr-server.service" <<'EOF'
 [Unit]
-Description=Qwen3-ASR-1.7B Local GPU Inference Server
+Description=Typevoice Local Qwen3-ASR-1.7B Inference Server
 After=default.target
 
 [Service]
@@ -208,7 +174,6 @@ RestartSec=3
 WantedBy=default.target
 EOF
 
-# Systemd user service for Typeless global dictation daemon
 cat > "${STAGE}/usr/lib/systemd/user/qwen3-typeless.service" <<'EOF'
 [Unit]
 Description=Typevoice Global Voice Dictation (X11)
@@ -235,11 +200,10 @@ Architecture: ${ARCH}
 Depends: libgtk-3-0, libx11-6, libxi6, libxtst6, libpulse0, libasound2, libcurl4
 Replaces: qwen3-typeless
 Conflicts: qwen3-typeless
-Maintainer: Local Build <verser@localhost>
-Description: Typevoice local voice dictation powered by Qwen3-ASR-1.7B
- Native C++17 X11 + GTK3 global push-to-talk and hands-free voice dictation
- client with floating HUD overlay, automatic cursor injection (Ctrl+V /
- Ctrl+Shift+V), PulseAudio/ALSA capture, and local Qwen3-ASR-1.7B backend.
+Maintainer: Eaglewzw <1460853569@qq.com>
+Description: Local Linux voice dictation powered by Qwen3-ASR-1.7B
+ Native C++17 X11 + GTK3 voice dictation app with top-right system tray icon,
+ history viewer, audio device selector, and automatic GPU/CPU local inference.
 EOF
 
 # DEBIAN/postinst
@@ -252,12 +216,11 @@ fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 fi
-echo "Typevoice installed! Run 'typevoice-setup' once to initialize the ASR model & services."
-echo "Then launch 'typevoice' from your app menu (or press Right Alt to dictate)."
+echo "Typevoice installed. Run 'typevoice-setup' once to initialize engine & services."
 EOF
 
 chmod -R go-w "${STAGE}"
-chmod 0755 "${STAGE}/DEBIAN"
-chmod 0755 "${STAGE}/DEBIAN/postinst"
+chmod 0755 "${STAGE}/DEBIAN" "${STAGE}/DEBIAN/postinst"
 dpkg-deb --build --root-owner-group "${STAGE}" "${OUT_DEB}"
+rm -rf "${ROOT_DIR}/packaging/deb_stage"
 echo "Built: ${OUT_DEB}"

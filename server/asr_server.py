@@ -114,7 +114,7 @@ def main() -> None:
         "--model",
         default=os.environ.get(
             "QWEN3_ASR_MODEL",
-            str(Path(__file__).resolve().parent / "Qwen3-ASR-1.7B"),
+            str(Path(__file__).resolve().parent.parent / "models" / "Qwen3-ASR-1.7B"),
         ),
         help="Local model directory",
     )

@@ -6,26 +6,20 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# Model weights (download separately via Hugging Face / ModelScope)
-Qwen3-ASR-1.7B/
-Qwen3-ASR-0.6B/
-Qwen3-ForcedAligner-0.6B/
+# Local model weights
+models/
 *.safetensors
 *.bin
 *.gguf
 *.onnx
 
-# C++ build artifacts & binaries
+# Build outputs & binaries
+dist/
+packaging/deb_stage/
+app/typevoice
 *.o
 *.so
 *.a
-cpp_realtime/realtime_asr
-cpp_typeless/qwen3-typeless
-typeless_cpp/build/
-build/
-
-# Debian packaging outputs
-packaging/deb_stage/
 *.deb
 *.changes
 *.buildinfo
