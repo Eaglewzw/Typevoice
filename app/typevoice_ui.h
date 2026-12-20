@@ -153,6 +153,7 @@ private:
     GtkWidget* paste_check_ = nullptr;
     GtkWidget* restore_clip_check_ = nullptr;
     GtkWidget* polish_check_ = nullptr;
+    GtkWidget* sound_cue_check_ = nullptr;
 
     guint ui_tick_id_ = 0;
     guint health_timer_id_ = 0;

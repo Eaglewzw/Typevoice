@@ -226,6 +226,7 @@ int main(int argc, char** argv) {
         }
         if (recorder.start(snap, &live_rms)) {
             is_recording.store(true);
+            if (snap.sound_cue) play_sound_cue(SoundCue::Start);
             std::string lbl = (state == UiState::RecordingHandsFree) ? "免提聆听" : "聆听中";
             hud.set_state(state, lbl);
             main_win.set_dictation_state(state);
@@ -237,12 +238,24 @@ int main(int argc, char** argv) {
 
     auto stop_recording = [&]() {
         if (!is_recording.exchange(false)) return;
+        bool cue = true;
+        {
+            std::lock_guard<std::mutex> lk(cfg_mtx);
+            cue = cfg.sound_cue;
+        }
+        if (cue) play_sound_cue(SoundCue::Stop);
         auto pcm = recorder.stop_and_take();
         finish_and_transcribe(std::move(pcm));
     };
 
     auto cancel_recording = [&]() {
         if (!is_recording.exchange(false)) return;
+        bool cue = true;
+        {
+            std::lock_guard<std::mutex> lk(cfg_mtx);
+            cue = cfg.sound_cue;
+        }
+        if (cue) play_sound_cue(SoundCue::Cancel);
         recorder.stop_and_take();
         hud.set_state(UiState::Hidden);
         main_win.set_dictation_state(UiState::Hidden);

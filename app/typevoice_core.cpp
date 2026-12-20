@@ -323,6 +323,7 @@ void load_config_file(Config& cfg) {
         else if (k == "restore_clipboard") cfg.restore_clipboard = (v == "1" || v == "true");
         else if (k == "no_paste") cfg.no_paste = (v == "1" || v == "true");
         else if (k == "start_hidden") cfg.start_hidden = (v == "1" || v == "true");
+        else if (k == "sound_cue") cfg.sound_cue = (v == "1" || v == "true");
     }
 }
 
@@ -341,7 +342,8 @@ void save_config_file(const Config& cfg) {
       << "language=" << cfg.language << "\n"
       << "polish=" << (cfg.polish ? "true" : "false") << "\n"
       << "restore_clipboard=" << (cfg.restore_clipboard ? "true" : "false") << "\n"
-      << "no_paste=" << (cfg.no_paste ? "true" : "false") << "\n";
+      << "no_paste=" << (cfg.no_paste ? "true" : "false") << "\n"
+      << "sound_cue=" << (cfg.sound_cue ? "true" : "false") << "\n";
 }
 
 std::vector<HistoryEntry> load_history_file() {
@@ -695,6 +697,58 @@ bool AudioRecorder::start(const Config& cfg, std::atomic<float>* live_rms) {
     }
     thread_ = std::thread([this]() { run_loop(); });
     return true;
+}
+
+void play_sound_cue(SoundCue cue) {
+    std::thread([cue]() {
+        constexpr int sr = 24000;
+        std::vector<int16_t> samples;
+
+        auto append_tone = [&](double freq_hz, int dur_ms, double gain) {
+            int n = sr * dur_ms / 1000;
+            int attack = sr * 8 / 1000;
+            int release = sr * 22 / 1000;
+            for (int i = 0; i < n; ++i) {
+                double env = 1.0;
+                if (i < attack) {
+                    env = static_cast<double>(i) / static_cast<double>(attack);
+                } else if (i > n - release) {
+                    env = static_cast<double>(n - i) / static_cast<double>(release);
+                }
+                double t = static_cast<double>(i) / static_cast<double>(sr);
+                double wave = 0.85 * std::sin(2.0 * 3.14159265358979323846 * freq_hz * t)
+                            + 0.15 * std::sin(4.0 * 3.14159265358979323846 * freq_hz * t);
+                double val = wave * env * gain * 32767.0;
+                samples.push_back(static_cast<int16_t>(std::max(-32767.0, std::min(32767.0, val))));
+            }
+        };
+
+        if (cue == SoundCue::Start) {
+            // Gentle rising chime (D5 -> A5)
+            append_tone(587.33, 55, 0.22);
+            append_tone(880.00, 75, 0.25);
+        } else if (cue == SoundCue::Stop) {
+            // Soft falling confirmation chime (G5 -> C5)
+            append_tone(783.99, 55, 0.22);
+            append_tone(523.25, 80, 0.22);
+        } else {
+            // Muted low cancel tone (E4)
+            append_tone(329.63, 70, 0.18);
+        }
+
+        pa_sample_spec ss{};
+        ss.format = PA_SAMPLE_S16LE;
+        ss.rate = sr;
+        ss.channels = 1;
+        int err = 0;
+        pa_simple* pa = pa_simple_new(
+            nullptr, "typevoice-cue", PA_STREAM_PLAYBACK, nullptr,
+            "cue", &ss, nullptr, nullptr, &err);
+        if (!pa) return;
+        pa_simple_write(pa, samples.data(), samples.size() * sizeof(int16_t), &err);
+        pa_simple_drain(pa, &err);
+        pa_simple_free(pa);
+    }).detach();
 }
 
 std::vector<int16_t> AudioRecorder::stop_and_take() {

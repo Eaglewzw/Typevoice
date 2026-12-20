@@ -37,7 +37,16 @@ struct Config {
     bool restore_clipboard = true;
     bool no_paste = false;
     bool start_hidden = false;
+    bool sound_cue = true;
 };
+
+enum class SoundCue {
+    Start,
+    Stop,
+    Cancel,
+};
+
+void play_sound_cue(SoundCue cue);
 
 struct HistoryEntry {
     std::string id;          // unique id (epoch ms)
