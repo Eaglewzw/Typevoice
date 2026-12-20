@@ -36,6 +36,9 @@ public:
     // Build personalized polishing system prompt for the current raw ASR utterance + active app
     std::string buildSystemPrompt(const std::string& raw_text, const std::string& active_app = "") const;
 
+    // Deterministically apply user-configured "wrong => right" dictionary replacements (case-insensitive for ASCII)
+    std::string applyUserReplacements(const std::string& text) const;
+
     // Record a completed utterance, update keyword frequency stats, and trigger async learn if due
     void recordUtterance(const std::string& final_text, const LlmCallFn& llm_fn);
 

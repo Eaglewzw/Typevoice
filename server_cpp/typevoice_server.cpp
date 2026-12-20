@@ -391,9 +391,11 @@ int main(int argc, char** argv) {
         }
 
         std::string raw_text = trim(result.text);
+        std::string pre_text = persona.applyUserReplacements(raw_text);
         std::string final_text = do_polish
-            ? polish_with_local_llm(polish_host, polish_port, persona, raw_text, active_app)
-            : raw_text;
+            ? polish_with_local_llm(polish_host, polish_port, persona, pre_text, active_app)
+            : pre_text;
+        final_text = persona.applyUserReplacements(final_text);
 
         // Continuously learn from user's utterances in the background
         if (!final_text.empty()) {

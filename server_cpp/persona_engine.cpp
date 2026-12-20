@@ -449,6 +449,61 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
     return ss.str();
 }
 
+std::string PersonaEngine::applyUserReplacements(const std::string& text) const {
+    if (text.empty()) return text;
+
+    std::vector<std::pair<std::string, std::string>> rules;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        for (const auto& item : splitKeywordsList(user_keywords_)) {
+            size_t sep = item.find("=>");
+            size_t sep_len = 2;
+            if (sep == std::string::npos) {
+                sep = item.find("->");
+                sep_len = 2;
+            }
+            if (sep == std::string::npos) {
+                sep = item.find("\xE2\x86\x92");  // UTF-8 "→"
+                sep_len = 3;
+            }
+            if (sep == std::string::npos) continue;
+            std::string lhs = trimStr(item.substr(0, sep));
+            std::string rhs = trimStr(item.substr(sep + sep_len));
+            if (!lhs.empty() && !rhs.empty() && lhs != rhs) {
+                rules.emplace_back(std::move(lhs), std::move(rhs));
+            }
+        }
+    }
+    if (rules.empty()) return text;
+
+    // Longest-match first so multi-word phrases replace before shorter substrings
+    std::sort(rules.begin(), rules.end(), [](const auto& a, const auto& b) {
+        return a.first.size() > b.first.size();
+    });
+
+    std::string out = text;
+    for (const auto& [lhs, rhs] : rules) {
+        std::string low_lhs = toLowerAscii(lhs);
+        std::string low_out = toLowerAscii(out);
+        size_t pos = 0;
+        std::string next;
+        bool replaced = false;
+        while (true) {
+            size_t found = low_out.find(low_lhs, pos);
+            if (found == std::string::npos) {
+                if (replaced) next.append(out, pos, std::string::npos);
+                break;
+            }
+            next.append(out, pos, found - pos);
+            next.append(rhs);
+            pos = found + lhs.size();
+            replaced = true;
+        }
+        if (replaced) out = std::move(next);
+    }
+    return out;
+}
+
 void PersonaEngine::saveLocked() const {
     std::string dir = personaDir();
     std::error_code ec;
