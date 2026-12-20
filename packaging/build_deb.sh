@@ -240,6 +240,9 @@ fi
 
 # Automatically enable & restart user services for the installing desktop user
 if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    # Stop any desktop-launched old typevoice instance so the newly installed binary takes over cleanly
+    pkill -x -u "${SUDO_USER}" typevoice >/dev/null 2>&1 || true
+    sleep 0.3
     USER_UID="$(id -u "${SUDO_USER}" 2>/dev/null || true)"
     if [[ -n "${USER_UID}" && -S "/run/user/${USER_UID}/bus" ]]; then
         su - "${SUDO_USER}" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user daemon-reload && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user disable qwen3-asr-server typevoice-polisher >/dev/null 2>&1 || true; XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user enable --now qwen3-typeless && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user restart qwen3-typeless qwen3-asr-server typevoice-polisher" >/dev/null 2>&1 || true
