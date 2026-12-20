@@ -165,18 +165,18 @@ private:
     GtkWidget* polish_check_ = nullptr;
     GtkWidget* sound_cue_check_ = nullptr;
 
-    // Personal Style Library widgets
-    GtkWidget* auto_learn_check_ = nullptr;
-    GtkWidget* keywords_entry_ = nullptr;
+    // User Dictionary widgets (technical style/app-rule details stay hidden in background)
+    GtkWidget* dict_word_entry_ = nullptr;
+    GtkWidget* dict_alias_entry_ = nullptr;
+    GtkWidget* dict_user_flow_ = nullptr;
     GtkWidget* auto_kw_label_ = nullptr;
     GtkWidget* auto_kw_flow_ = nullptr;
-    GtkWidget* style_entry_ = nullptr;
-    GtkWidget* app_rules_view_ = nullptr;
     GtkWidget* persona_status_label_ = nullptr;
-    GtkWidget* learn_now_btn_ = nullptr;
+    PersonaState persona_cache_;
 
     void load_persona_async();
     void apply_persona_ui(const PersonaState& st);
+    void save_dictionary_words(const std::vector<std::string>& words);
 
     guint ui_tick_id_ = 0;
     guint health_timer_id_ = 0;

@@ -284,8 +284,7 @@ int main(int argc, char** argv) {
         if (recorder.start(snap, &live_rms)) {
             is_recording.store(true);
             if (snap.sound_cue) play_sound_cue(SoundCue::Start);
-            std::string lbl = (state == UiState::RecordingHandsFree) ? "免提聆听" : "聆听中";
-            hud.set_state(state, lbl);
+            hud.set_state(state, "正在录制");
             main_win.set_dictation_state(state);
         } else {
             hud.set_state(UiState::Error, "麦克风打开失败");

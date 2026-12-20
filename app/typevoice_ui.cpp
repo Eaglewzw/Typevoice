@@ -18,7 +18,7 @@ namespace typevoice {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kHudWidth = 268;
+constexpr int kHudWidth = 286;
 constexpr int kHudHeight = 58;
 
 void cairo_rounded_rect(cairo_t* cr, double x, double y, double w, double h, double r) {
@@ -525,6 +525,44 @@ scrollbar slider {
 scrollbar slider:hover {
     background-color: rgba(24, 24, 27, 0.28);
 }
+
+.tv-kw-chip {
+    background-color: #F4F4F5;
+    color: #3F3F46;
+    border: 1px solid rgba(24, 24, 27, 0.08);
+    border-radius: 14px;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.tv-dict-chip {
+    background-color: #EEF3FC;
+    color: #1E4CAD;
+    border: 1px solid rgba(36, 88, 198, 0.18);
+    border-radius: 14px;
+    padding: 2px 6px 2px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+button.tv-dict-chip-del {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    color: rgba(30, 76, 173, 0.6);
+    padding: 0px 4px;
+    min-width: 16px;
+    min-height: 16px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+button.tv-dict-chip-del:hover {
+    color: #DC2626;
+    background-color: rgba(220, 38, 38, 0.08);
+    border-radius: 10px;
+}
 )CSS";
 
 const char* kSniIntrospectionXml = R"XML(
@@ -883,10 +921,10 @@ void HudOverlay::reposition() {
     GdkMonitor* mon = gdk_display_get_primary_monitor(display);
     if (!mon) mon = gdk_display_get_monitor(display, 0);
     GdkRectangle geom{};
-    gdk_monitor_get_geometry(mon, &geom);
+    gdk_monitor_get_workarea(mon, &geom);
     gtk_window_move(GTK_WINDOW(window_),
                     geom.x + (geom.width - kHudWidth) / 2,
-                    geom.y + geom.height - kHudHeight - 40);
+                    geom.y + geom.height - kHudHeight - 52);
 }
 
 gboolean HudOverlay::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data) {
@@ -957,10 +995,10 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
         int sec = static_cast<int>(
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - rec_start).count());
-        draw_pango_text(cr, lbl.empty() ? "录音中" : lbl, "Sans Medium 9.5",
-                        icon_x + 13.0, cy, 0.094, 0.094, 0.106, 1.0);
+        draw_pango_text(cr, lbl.empty() ? "正在录制" : lbl, "Sans Medium 9.5",
+                        icon_x + 14.0, cy, 0.094, 0.094, 0.106, 1.0);
         draw_pango_text(cr, format_mmss(sec), "Monospace 9",
-                        icon_x + 62.0, cy, 0.443, 0.443, 0.478, 1.0);
+                        icon_x + 74.0, cy, 0.443, 0.443, 0.478, 1.0);
 
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 2.0);
@@ -1186,7 +1224,7 @@ GtkWidget* MainWindow::build_sidebar() {
 
     nav_home_btn_ = make_nav("首页", "home");
     nav_history_btn_ = make_nav("历史记录", "history");
-    nav_persona_btn_ = make_nav("个人风格库", "persona");
+    nav_persona_btn_ = make_nav("词典", "persona");
     nav_settings_btn_ = make_nav("偏好设置", "settings");
 
     gtk_box_pack_start(GTK_BOX(side), nav_home_btn_, FALSE, FALSE, 0);
@@ -1680,11 +1718,57 @@ GtkWidget* MainWindow::build_settings_page() {
     return scroll;
 }
 
-GtkWidget* MainWindow::build_persona_page() {
-    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_hexpand(root, TRUE);
-    gtk_widget_set_vexpand(root, TRUE);
+namespace {
 
+std::vector<std::string> parse_dict_tokens(const std::string& raw) {
+    std::vector<std::string> tokens;
+    std::string cur;
+    for (size_t i = 0; i < raw.size(); ) {
+        unsigned char c = static_cast<unsigned char>(raw[i]);
+        bool is_sep = (c == ',' || c == ';' || c == '\n' || c == '\r');
+        size_t step = 1;
+        if (i + 2 < raw.size() &&
+            ((static_cast<unsigned char>(raw[i]) == 0xEF &&
+              static_cast<unsigned char>(raw[i + 1]) == 0xBC &&
+              static_cast<unsigned char>(raw[i + 2]) == 0x8C) ||
+             (static_cast<unsigned char>(raw[i]) == 0xE3 &&
+              static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+              static_cast<unsigned char>(raw[i + 2]) == 0x81))) {
+            is_sep = true;
+            step = 3;
+        }
+        if (is_sep) {
+            size_t a = cur.find_first_not_of(" \t\r\n");
+            size_t b = cur.find_last_not_of(" \t\r\n");
+            if (a != std::string::npos) tokens.push_back(cur.substr(a, b - a + 1));
+            cur.clear();
+        } else {
+            cur.push_back(raw[i]);
+        }
+        i += step;
+    }
+    size_t a = cur.find_first_not_of(" \t\r\n");
+    size_t b = cur.find_last_not_of(" \t\r\n");
+    if (a != std::string::npos) tokens.push_back(cur.substr(a, b - a + 1));
+    return tokens;
+}
+
+std::string format_dict_display(const std::string& item) {
+    size_t pos = item.find("=>");
+    if (pos == std::string::npos) return item;
+    std::string lhs = item.substr(0, pos);
+    std::string rhs = item.substr(pos + 2);
+    auto trim = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r\n");
+        size_t b = s.find_last_not_of(" \t\r\n");
+        return (a == std::string::npos) ? std::string() : s.substr(a, b - a + 1);
+    };
+    return trim(lhs) + " → " + trim(rhs);
+}
+
+}  // namespace
+
+GtkWidget* MainWindow::build_persona_page() {
     GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll), FALSE);
@@ -1692,77 +1776,120 @@ GtkWidget* MainWindow::build_persona_page() {
     gtk_widget_set_hexpand(scroll, TRUE);
     gtk_widget_set_vexpand(scroll, TRUE);
 
-    GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
     gtk_container_set_border_width(GTK_CONTAINER(page), 22);
     gtk_widget_set_hexpand(page, TRUE);
     gtk_container_add(GTK_CONTAINER(scroll), page);
 
-    // Page header
-    GtkWidget* hdr = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
-    GtkWidget* title = gtk_label_new("个人风格库");
+    // Clean consumer header
+    GtkWidget* hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* hdr_left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget* title = gtk_label_new("词典");
     gtk_widget_set_halign(title, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(title), "tv-page-title");
-    GtkWidget* subtitle = gtk_label_new("常用词表、应用语气与表达习惯，仅保存在本地。");
+    GtkWidget* subtitle = gtk_label_new("添加常用专有名词、人名或术语，说话时自动精准识别。");
     gtk_widget_set_halign(subtitle, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(subtitle), "tv-setting-desc");
-    gtk_box_pack_start(GTK_BOX(hdr), title, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(hdr), subtitle, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(hdr_left), title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(hdr_left), subtitle, FALSE, FALSE, 0);
+
+    persona_status_label_ = gtk_label_new("");
+    gtk_widget_set_valign(persona_status_label_, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(persona_status_label_), "tv-setting-desc");
+
+    gtk_box_pack_start(GTK_BOX(hdr), hdr_left, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(hdr), persona_status_label_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), hdr, FALSE, FALSE, 0);
 
-    auto make_card = [&](const char* sec_title, int top_margin) -> GtkWidget* {
-        GtkWidget* l = gtk_label_new(sec_title);
-        gtk_widget_set_halign(l, GTK_ALIGN_START);
-        gtk_widget_set_margin_top(l, top_margin);
-        gtk_style_context_add_class(gtk_widget_get_style_context(l), "tv-section-heading");
-        gtk_box_pack_start(GTK_BOX(page), l, FALSE, FALSE, 0);
-        GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_style_context_add_class(gtk_widget_get_style_context(card), "tv-settings-group");
-        gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
-        return card;
-    };
+    // Card 1: My Dictionary (add word + removable pills)
+    GtkWidget* dict_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dict_card), "tv-settings-group");
+    gtk_box_pack_start(GTK_BOX(page), dict_card, FALSE, FALSE, 0);
 
-    auto add_stacked_field = [](GtkWidget* card, const char* name, const char* hint,
-                                GtkWidget* control, bool last = false) {
-        GtkWidget* row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
-        gtk_style_context_add_class(gtk_widget_get_style_context(row),
-                                    last ? "tv-setting-row-last" : "tv-setting-row");
-        GtkWidget* head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        GtkWidget* l1 = gtk_label_new(name);
-        gtk_widget_set_halign(l1, GTK_ALIGN_START);
-        gtk_style_context_add_class(gtk_widget_get_style_context(l1), "tv-setting-label");
-        gtk_box_pack_start(GTK_BOX(head), l1, FALSE, FALSE, 0);
-        if (hint && hint[0]) {
-            GtkWidget* l2 = gtk_label_new(hint);
-            gtk_widget_set_halign(l2, GTK_ALIGN_END);
-            gtk_label_set_ellipsize(GTK_LABEL(l2), PANGO_ELLIPSIZE_END);
-            gtk_style_context_add_class(gtk_widget_get_style_context(l2), "tv-setting-desc");
-            gtk_box_pack_end(GTK_BOX(head), l2, TRUE, TRUE, 0);
+    GtkWidget* add_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_style_context_add_class(gtk_widget_get_style_context(add_row), "tv-setting-row");
+
+    dict_word_entry_ = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(dict_word_entry_), "添加常用词，如 GitHub、Typevoice");
+    gtk_widget_set_hexpand(dict_word_entry_, TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dict_word_entry_), "tv-search");
+
+    dict_alias_entry_ = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(dict_alias_entry_), "常听错成（选填）");
+    gtk_widget_set_size_request(dict_alias_entry_, 165, -1);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dict_alias_entry_), "tv-search");
+
+    GtkWidget* add_btn = gtk_button_new_with_label("添加");
+    gtk_style_context_add_class(gtk_widget_get_style_context(add_btn), "tv-btn-blue");
+
+    gtk_box_pack_start(GTK_BOX(add_row), dict_word_entry_, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(add_row), dict_alias_entry_, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(add_row), add_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(dict_card), add_row, FALSE, FALSE, 0);
+
+    GtkWidget* list_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_style_context_add_class(gtk_widget_get_style_context(list_row), "tv-setting-row-last");
+    dict_user_flow_ = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(dict_user_flow_), GTK_SELECTION_NONE);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(dict_user_flow_), FALSE);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(dict_user_flow_), 6);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(dict_user_flow_), 6);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(dict_user_flow_), 12);
+    gtk_widget_set_halign(dict_user_flow_, GTK_ALIGN_FILL);
+    gtk_widget_set_hexpand(dict_user_flow_, TRUE);
+    gtk_box_pack_start(GTK_BOX(list_row), dict_user_flow_, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(dict_card), list_row, FALSE, FALSE, 0);
+
+    auto do_add_word = +[](GtkWidget*, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        std::string word = gtk_entry_get_text(GTK_ENTRY(self->dict_word_entry_));
+        std::string alias = gtk_entry_get_text(GTK_ENTRY(self->dict_alias_entry_));
+        auto trim = [](std::string s) {
+            size_t a = s.find_first_not_of(" \t\r\n");
+            size_t b = s.find_last_not_of(" \t\r\n");
+            return (a == std::string::npos) ? std::string() : s.substr(a, b - a + 1);
+        };
+        word = trim(word);
+        alias = trim(alias);
+        if (word.empty()) return;
+
+        std::string entry = alias.empty() ? word : (alias + "=>" + word);
+        auto words = parse_dict_tokens(self->persona_cache_.keywords);
+        bool exists = false;
+        for (const auto& w : words) {
+            if (w == entry) {
+                exists = true;
+                break;
+            }
         }
-        gtk_box_pack_start(GTK_BOX(row), head, FALSE, FALSE, 0);
-        gtk_widget_set_hexpand(control, TRUE);
-        gtk_box_pack_start(GTK_BOX(row), control, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(card), row, FALSE, FALSE, 0);
+        if (!exists) {
+            words.push_back(entry);
+            self->save_dictionary_words(words);
+        }
+        gtk_entry_set_text(GTK_ENTRY(self->dict_word_entry_), "");
+        gtk_entry_set_text(GTK_ENTRY(self->dict_alias_entry_), "");
     };
+    g_signal_connect(G_OBJECT(add_btn), "clicked", G_CALLBACK(do_add_word), this);
+    g_signal_connect(G_OBJECT(dict_word_entry_), "activate", G_CALLBACK(do_add_word), this);
+    g_signal_connect(G_OBJECT(dict_alias_entry_), "activate", G_CALLBACK(do_add_word), this);
 
-    // Card 1: 词库与纠错
-    GtkWidget* vocab_card = make_card("词库与纠错", 4);
-    keywords_entry_ = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(keywords_entry_), "如：Typevoice, Qwen3-ASR, C加加=>C++");
-    gtk_style_context_add_class(gtk_widget_get_style_context(keywords_entry_), "tv-search");
-    add_stacked_field(vocab_card, "自定义词表", "逗号分隔，支持 误词=>正词 替换", keywords_entry_);
+    // Card 2: Frequently used words (auto-remembered quietly)
+    GtkWidget* freq_hdr = gtk_label_new("常用词");
+    gtk_widget_set_halign(freq_hdr, GTK_ALIGN_START);
+    gtk_widget_set_margin_top(freq_hdr, 4);
+    gtk_style_context_add_class(gtk_widget_get_style_context(freq_hdr), "tv-section-heading");
+    gtk_box_pack_start(GTK_BOX(page), freq_hdr, FALSE, FALSE, 0);
 
-    GtkWidget* auto_kw_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+    GtkWidget* freq_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(freq_card), "tv-settings-group");
+    gtk_box_pack_start(GTK_BOX(page), freq_card, FALSE, FALSE, 0);
+
+    GtkWidget* auto_kw_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(auto_kw_row), "tv-setting-row-last");
-    GtkWidget* auto_kw_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget* auto_kw_title = gtk_label_new("自动提取");
-    gtk_widget_set_halign(auto_kw_title, GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(auto_kw_title), "tv-setting-label");
-    auto_kw_label_ = gtk_label_new("加载中...");
-    gtk_widget_set_halign(auto_kw_label_, GTK_ALIGN_END);
+    auto_kw_label_ = gtk_label_new("平时说话时会自动记住你的常用词");
+    gtk_widget_set_halign(auto_kw_label_, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(auto_kw_label_), "tv-setting-desc");
-    gtk_box_pack_start(GTK_BOX(auto_kw_hdr), auto_kw_title, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(auto_kw_hdr), auto_kw_label_, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(auto_kw_row), auto_kw_hdr, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(auto_kw_row), auto_kw_label_, FALSE, FALSE, 0);
 
     auto_kw_flow_ = gtk_flow_box_new();
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(auto_kw_flow_), GTK_SELECTION_NONE);
@@ -1773,177 +1900,95 @@ GtkWidget* MainWindow::build_persona_page() {
     gtk_widget_set_halign(auto_kw_flow_, GTK_ALIGN_FILL);
     gtk_widget_set_hexpand(auto_kw_flow_, TRUE);
     gtk_box_pack_start(GTK_BOX(auto_kw_row), auto_kw_flow_, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(vocab_card), auto_kw_row, FALSE, FALSE, 0);
-
-    // Card 2: 应用语气
-    GtkWidget* app_card = make_card("应用语气", 4);
-    GtkWidget* tv_frame = gtk_scrolled_window_new(nullptr, nullptr);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tv_frame), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(tv_frame), GTK_SHADOW_NONE);
-    gtk_widget_set_size_request(tv_frame, -1, 120);
-    gtk_style_context_add_class(gtk_widget_get_style_context(tv_frame), "tv-textview-wrap");
-
-    app_rules_view_ = gtk_text_view_new();
-    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(app_rules_view_), GTK_WRAP_WORD_CHAR);
-    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(app_rules_view_), 10);
-    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(app_rules_view_), 10);
-    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(app_rules_view_), 8);
-    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(app_rules_view_), 8);
-    gtk_text_view_set_pixels_above_lines(GTK_TEXT_VIEW(app_rules_view_), 3);
-    gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(app_rules_view_), 3);
-    gtk_style_context_add_class(gtk_widget_get_style_context(app_rules_view_), "tv-textview");
-    g_signal_connect(G_OBJECT(app_rules_view_), "focus-in-event",
-                     G_CALLBACK(+[](GtkWidget*, GdkEventFocus*, gpointer f) -> gboolean {
-                         gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(f)), "focused");
-                         return FALSE;
-                     }),
-                     tv_frame);
-    g_signal_connect(G_OBJECT(app_rules_view_), "focus-out-event",
-                     G_CALLBACK(+[](GtkWidget*, GdkEventFocus*, gpointer f) -> gboolean {
-                         gtk_style_context_remove_class(gtk_widget_get_style_context(GTK_WIDGET(f)), "focused");
-                         return FALSE;
-                     }),
-                     tv_frame);
-    gtk_container_add(GTK_CONTAINER(tv_frame), app_rules_view_);
-    add_stacked_field(app_card, "分应用规则",
-                      "每行一条「应用 => 风格」，支持 terminal / code / chat / browser / docs",
-                      tv_frame, true);
-
-    // Card 3: 风格记忆
-    GtkWidget* style_card = make_card("风格记忆", 4);
-    GtkWidget* toggle_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_style_context_add_class(gtk_widget_get_style_context(toggle_row), "tv-setting-row");
-    GtkWidget* toggle_l = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    GtkWidget* toggle_t = gtk_label_new("自动提炼");
-    gtk_widget_set_halign(toggle_t, GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(toggle_t), "tv-setting-label");
-    GtkWidget* toggle_d = gtk_label_new("每 5 条记录更新一次词表与表达风格");
-    gtk_widget_set_halign(toggle_d, GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(toggle_d), "tv-setting-desc");
-    gtk_box_pack_start(GTK_BOX(toggle_l), toggle_t, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(toggle_l), toggle_d, FALSE, FALSE, 0);
-    auto_learn_check_ = gtk_check_button_new_with_label("开启");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(auto_learn_check_), TRUE);
-    gtk_widget_set_valign(auto_learn_check_, GTK_ALIGN_CENTER);
-    gtk_style_context_add_class(gtk_widget_get_style_context(auto_learn_check_), "tv-check");
-    gtk_box_pack_start(GTK_BOX(toggle_row), toggle_l, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(toggle_row), auto_learn_check_, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(style_card), toggle_row, FALSE, FALSE, 0);
-
-    style_entry_ = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(style_entry_), "如：简短直接、保留英文术语、不加客套话");
-    gtk_style_context_add_class(gtk_widget_get_style_context(style_entry_), "tv-search");
-    add_stacked_field(style_card, "表达风格", "口语整理时参考此偏好", style_entry_, true);
-
-    gtk_box_pack_start(GTK_BOX(root), scroll, TRUE, TRUE, 0);
-
-    // Sticky bottom action bar
-    GtkWidget* footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_style_context_add_class(gtk_widget_get_style_context(footer), "tv-persona-footer");
-
-    persona_status_label_ = gtk_label_new("");
-    gtk_widget_set_halign(persona_status_label_, GTK_ALIGN_START);
-    gtk_widget_set_valign(persona_status_label_, GTK_ALIGN_CENTER);
-    gtk_style_context_add_class(gtk_widget_get_style_context(persona_status_label_), "tv-setting-desc");
-
-    learn_now_btn_ = gtk_button_new_with_label("立即提炼");
-    gtk_style_context_add_class(gtk_widget_get_style_context(learn_now_btn_), "tv-btn-secondary");
-
-    GtkWidget* save_p_btn = gtk_button_new_with_label("保存");
-    gtk_style_context_add_class(gtk_widget_get_style_context(save_p_btn), "tv-btn-blue");
-
-    gtk_box_pack_start(GTK_BOX(footer), persona_status_label_, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(footer), save_p_btn, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(footer), learn_now_btn_, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(root), footer, FALSE, FALSE, 0);
-
-    auto on_save_persona = +[](GtkButton*, gpointer d) {
-        auto* self = static_cast<MainWindow*>(d);
-        PersonaState in;
-        in.auto_learn = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(self->auto_learn_check_));
-        in.keywords = gtk_entry_get_text(GTK_ENTRY(self->keywords_entry_));
-        in.style_profile = gtk_entry_get_text(GTK_ENTRY(self->style_entry_));
-        if (self->app_rules_view_) {
-            GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(self->app_rules_view_));
-            GtkTextIter start, end;
-            gtk_text_buffer_get_bounds(buf, &start, &end);
-            gchar* txt = gtk_text_buffer_get_text(buf, &start, &end, FALSE);
-            if (txt) {
-                in.app_rules = txt;
-                g_free(txt);
-            }
-        }
-        std::string url;
-        {
-            std::lock_guard<std::mutex> lk(*self->cfg_mtx_);
-            url = self->cfg_->server_url;
-        }
-        gtk_label_set_text(GTK_LABEL(self->persona_status_label_), "保存中...");
-        std::thread([self, url, in]() {
-            PersonaState out;
-            bool ok = update_persona(url, in, out);
-            struct CbData { MainWindow* win; PersonaState st; bool ok; };
-            auto* cb = new CbData{self, std::move(out), ok};
-            g_idle_add(+[](gpointer ptr) -> gboolean {
-                auto* c = static_cast<CbData*>(ptr);
-                if (c->ok) {
-                    c->win->apply_persona_ui(c->st);
-                    gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "已保存");
-                } else {
-                    gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "保存失败：服务未连接");
-                }
-                delete c;
-                return G_SOURCE_REMOVE;
-            }, cb);
-        }).detach();
-    };
-    g_signal_connect(G_OBJECT(save_p_btn), "clicked", G_CALLBACK(on_save_persona), this);
-
-    g_signal_connect(G_OBJECT(learn_now_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-        auto* self = static_cast<MainWindow*>(d);
-        std::string url;
-        {
-            std::lock_guard<std::mutex> lk(*self->cfg_mtx_);
-            url = self->cfg_->server_url;
-        }
-        gtk_widget_set_sensitive(self->learn_now_btn_, FALSE);
-        gtk_label_set_text(GTK_LABEL(self->persona_status_label_), "提炼中...");
-        std::thread([self, url]() {
-            PersonaState out;
-            bool ok = trigger_persona_learn(url, out);
-            struct CbData { MainWindow* win; PersonaState st; bool ok; };
-            auto* cb = new CbData{self, std::move(out), ok};
-            g_idle_add(+[](gpointer ptr) -> gboolean {
-                auto* c = static_cast<CbData*>(ptr);
-                gtk_widget_set_sensitive(c->win->learn_now_btn_, TRUE);
-                if (c->ok) {
-                    c->win->apply_persona_ui(c->st);
-                    gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "已更新");
-                } else {
-                    gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "提炼失败：请确认服务已运行且有记录");
-                }
-                delete c;
-                return G_SOURCE_REMOVE;
-            }, cb);
-        }).detach();
-    }), this);
+    gtk_box_pack_start(GTK_BOX(freq_card), auto_kw_row, FALSE, FALSE, 0);
 
     load_persona_async();
-    return root;
+    return scroll;
+}
+
+void MainWindow::save_dictionary_words(const std::vector<std::string>& words) {
+    std::string joined;
+    for (size_t i = 0; i < words.size(); ++i) {
+        if (i > 0) joined += ", ";
+        joined += words[i];
+    }
+    PersonaState in = persona_cache_;
+    in.keywords = joined;
+    persona_cache_.keywords = joined;
+
+    std::string url;
+    {
+        std::lock_guard<std::mutex> lk(*cfg_mtx_);
+        url = cfg_->server_url;
+    }
+    if (persona_status_label_) gtk_label_set_text(GTK_LABEL(persona_status_label_), "保存中...");
+    std::thread([this, url, in]() {
+        PersonaState out;
+        bool ok = update_persona(url, in, out);
+        struct CbData { MainWindow* win; PersonaState st; bool ok; };
+        auto* cb = new CbData{this, std::move(out), ok};
+        g_idle_add(+[](gpointer ptr) -> gboolean {
+            std::unique_ptr<CbData> c(static_cast<CbData*>(ptr));
+            if (!c->win->alive_.load()) return G_SOURCE_REMOVE;
+            if (c->ok) {
+                c->win->apply_persona_ui(c->st);
+                if (c->win->persona_status_label_) {
+                    gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "已更新");
+                }
+            } else if (c->win->persona_status_label_) {
+                gtk_label_set_text(GTK_LABEL(c->win->persona_status_label_), "服务未连接");
+            }
+            return G_SOURCE_REMOVE;
+        }, cb);
+    }).detach();
 }
 
 void MainWindow::apply_persona_ui(const PersonaState& st) {
-    if (!auto_learn_check_) return;
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(auto_learn_check_), st.auto_learn);
-    gtk_entry_set_text(GTK_ENTRY(keywords_entry_), st.keywords.c_str());
-    gtk_entry_set_text(GTK_ENTRY(style_entry_), st.style_profile.c_str());
-    if (app_rules_view_) {
-        GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app_rules_view_));
-        gtk_text_buffer_set_text(buf, st.app_rules.c_str(), -1);
-    }
+    persona_cache_ = st;
 
-    std::string count_lbl = "基于 " + std::to_string(st.history_count) + " 条历史记录";
-    gtk_label_set_text(GTK_LABEL(auto_kw_label_), count_lbl.c_str());
+    if (dict_user_flow_) {
+        GList* children = gtk_container_get_children(GTK_CONTAINER(dict_user_flow_));
+        for (GList* it = children; it != nullptr; it = it->next) {
+            gtk_widget_destroy(GTK_WIDGET(it->data));
+        }
+        g_list_free(children);
+
+        auto words = parse_dict_tokens(st.keywords);
+        if (words.empty()) {
+            GtkWidget* empty = gtk_label_new("还没有添加词汇，在上方输入即可添加");
+            gtk_widget_set_halign(empty, GTK_ALIGN_START);
+            gtk_style_context_add_class(gtk_widget_get_style_context(empty), "tv-empty-label");
+            gtk_container_add(GTK_CONTAINER(dict_user_flow_), empty);
+        } else {
+            for (const auto& raw_w : words) {
+                GtkWidget* chip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+                gtk_style_context_add_class(gtk_widget_get_style_context(chip), "tv-dict-chip");
+
+                std::string disp = format_dict_display(raw_w);
+                GtkWidget* lbl = gtk_label_new(disp.c_str());
+                GtkWidget* del = gtk_button_new_with_label("×");
+                gtk_style_context_add_class(gtk_widget_get_style_context(del), "tv-dict-chip-del");
+
+                auto* ctx = new std::pair<MainWindow*, std::string>(this, raw_w);
+                auto on_del = +[](GtkButton*, gpointer d) {
+                    auto* p = static_cast<std::pair<MainWindow*, std::string>*>(d);
+                    auto cur = parse_dict_tokens(p->first->persona_cache_.keywords);
+                    cur.erase(std::remove(cur.begin(), cur.end(), p->second), cur.end());
+                    p->first->save_dictionary_words(cur);
+                };
+                auto free_del = [](gpointer d, GClosure*) {
+                    delete static_cast<std::pair<MainWindow*, std::string>*>(d);
+                };
+                g_signal_connect_data(G_OBJECT(del), "clicked", G_CALLBACK(on_del), ctx, free_del,
+                                      static_cast<GConnectFlags>(0));
+
+                gtk_box_pack_start(GTK_BOX(chip), lbl, FALSE, FALSE, 0);
+                gtk_box_pack_start(GTK_BOX(chip), del, FALSE, FALSE, 0);
+                gtk_container_add(GTK_CONTAINER(dict_user_flow_), chip);
+            }
+        }
+        gtk_widget_show_all(dict_user_flow_);
+    }
 
     if (auto_kw_flow_) {
         GList* children = gtk_container_get_children(GTK_CONTAINER(auto_kw_flow_));
@@ -1952,39 +1997,9 @@ void MainWindow::apply_persona_ui(const PersonaState& st) {
         }
         g_list_free(children);
 
-        std::vector<std::string> tokens;
-        std::string cur;
-        for (size_t i = 0; i < st.auto_keywords.size(); ) {
-            unsigned char c = static_cast<unsigned char>(st.auto_keywords[i]);
-            bool is_sep = (c == ',' || c == ';' || c == '\n');
-            size_t step = 1;
-            // Handle UTF-8 Chinese comma "，" (EF BC 8C) and "、" (E3 80 81)
-            if (i + 2 < st.auto_keywords.size() &&
-                ((static_cast<unsigned char>(st.auto_keywords[i]) == 0xEF &&
-                  static_cast<unsigned char>(st.auto_keywords[i + 1]) == 0xBC &&
-                  static_cast<unsigned char>(st.auto_keywords[i + 2]) == 0x8C) ||
-                 (static_cast<unsigned char>(st.auto_keywords[i]) == 0xE3 &&
-                  static_cast<unsigned char>(st.auto_keywords[i + 1]) == 0x80 &&
-                  static_cast<unsigned char>(st.auto_keywords[i + 2]) == 0x81))) {
-                is_sep = true;
-                step = 3;
-            }
-            if (is_sep) {
-                size_t a = cur.find_first_not_of(" \t\r\n");
-                size_t b = cur.find_last_not_of(" \t\r\n");
-                if (a != std::string::npos) tokens.push_back(cur.substr(a, b - a + 1));
-                cur.clear();
-            } else {
-                cur.push_back(st.auto_keywords[i]);
-            }
-            i += step;
-        }
-        size_t a = cur.find_first_not_of(" \t\r\n");
-        size_t b = cur.find_last_not_of(" \t\r\n");
-        if (a != std::string::npos) tokens.push_back(cur.substr(a, b - a + 1));
-
+        auto tokens = parse_dict_tokens(st.auto_keywords);
         if (tokens.empty()) {
-            GtkWidget* empty = gtk_label_new("暂无自动提取的词汇");
+            GtkWidget* empty = gtk_label_new("平时多说几句，会自动记住你的常用词");
             gtk_widget_set_halign(empty, GTK_ALIGN_START);
             gtk_style_context_add_class(gtk_widget_get_style_context(empty), "tv-empty-label");
             gtk_container_add(GTK_CONTAINER(auto_kw_flow_), empty);
