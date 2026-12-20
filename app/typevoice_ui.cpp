@@ -38,6 +38,15 @@ std::string format_mmss(int total_sec) {
     return buf;
 }
 
+std::string format_chars_compact(int n) {
+    if (n >= 1000) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.1fK 字", n / 1000.0);
+        return buf;
+    }
+    return std::to_string(n) + " 字";
+}
+
 std::string to_lower_ascii(const std::string& s) {
     std::string out = s;
     for (char& c : out) {
@@ -71,7 +80,6 @@ void draw_pango_text(cairo_t* cr,
 }
 
 gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
-    // Clean light squircle + 3 crisp sky-blue bars
     cairo_rounded_rect(cr, 0.5, 0.5, 25.0, 25.0, 6.0);
     cairo_set_source_rgba(cr, 0.97, 0.98, 0.99, 1.0);
     cairo_fill_preserve(cr);
@@ -89,54 +97,69 @@ gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
     return FALSE;
 }
 
-// Crisp, refreshing light native desktop CSS (Apple / Notion / Typeless Light feel)
-const char* kNativeBlackCss = R"CSS(
+// Airy, bright, crisp editorial light CSS (inspired by modern macOS / Typeless Light)
+const char* kEditorialLightCss = R"CSS(
 window.tv-window {
     background-color: #FFFFFF;
-    color: #18181B;
+    color: #111827;
     font-family: "Noto Sans CJK SC", "Inter", "Ubuntu", "Cantarell", sans-serif;
     font-size: 13px;
 }
 
+.tv-sidebar-wrap {
+    background-color: #FFFFFF;
+    padding: 12px 0px 12px 12px;
+}
+
 .tv-sidebar {
-    background-color: #F7F7F8;
-    border-right: 1px solid #EAECEF;
+    background-color: #F6F7F9;
+    border-radius: 16px;
+    padding: 18px 14px;
 }
 
 .tv-brand-title {
-    font-size: 15px;
+    font-size: 17px;
     font-weight: 700;
     color: #111827;
-    letter-spacing: 0.1px;
+}
+
+.tv-brand-tag {
+    background-color: #E8EAEE;
+    color: #4B5563;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
 }
 
 button.tv-nav-btn {
     background-image: none;
     background-color: transparent;
     border: none;
-    border-radius: 8px;
-    padding: 8px 12px;
-    color: #6B7280;
-    font-size: 13px;
+    border-radius: 10px;
+    padding: 9px 12px;
+    color: #4B5563;
+    font-size: 13.5px;
     font-weight: 500;
     box-shadow: none;
 }
 
 button.tv-nav-btn:hover {
-    background-color: #EFEFF1;
-    color: #18181B;
+    background-color: #ECEEF2;
+    color: #111827;
 }
 
 button.tv-nav-btn.active {
-    background-color: #FFFFFF;
+    background-color: #E5E7EB;
     color: #111827;
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.tv-sidebar-footer {
-    border-top: 1px solid #E5E7EB;
-    padding-top: 12px;
+.tv-sidebar-card {
+    background-color: #FFFFFF;
+    border: 1px solid #ECEEF2;
+    border-radius: 14px;
+    padding: 14px;
 }
 
 .tv-dot-ok {
@@ -149,60 +172,40 @@ button.tv-nav-btn.active {
     font-size: 10px;
 }
 
-.tv-status-text {
-    font-size: 12px;
-    color: #4B5563;
+.tv-status-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #111827;
 }
 
-.tv-hotkey-meta {
+.tv-status-sub {
     font-size: 11px;
-    color: #9CA3AF;
+    color: #6B7280;
 }
 
-.tv-toolbar {
-    border-bottom: 1px solid #F0F1F3;
-    padding-bottom: 14px;
-}
-
-entry.tv-search {
+button.tv-btn-blue {
     background-image: none;
-    background-color: #F9FAFB;
-    color: #18181B;
-    border: 1px solid #E5E7EB;
-    border-radius: 8px;
-    padding: 6px 10px;
-    min-height: 20px;
-    box-shadow: none;
-}
-
-entry.tv-search:focus {
-    background-color: #FFFFFF;
-    border-color: #2563EB;
-}
-
-button.tv-btn-primary {
-    background-image: none;
-    background-color: #18181B;
+    background-color: #2563EB;
     color: #FFFFFF;
-    border: 1px solid #18181B;
-    border-radius: 8px;
-    padding: 6px 14px;
+    border: none;
+    border-radius: 20px;
+    padding: 8px 16px;
     font-size: 13px;
     font-weight: 600;
     box-shadow: none;
 }
 
-button.tv-btn-primary:hover {
-    background-color: #27272A;
+button.tv-btn-blue:hover {
+    background-color: #1D4ED8;
 }
 
 button.tv-btn-recording {
     background-image: none;
     background-color: #EF4444;
     color: #FFFFFF;
-    border: 1px solid #EF4444;
-    border-radius: 8px;
-    padding: 6px 14px;
+    border: none;
+    border-radius: 20px;
+    padding: 8px 16px;
     font-size: 13px;
     font-weight: 600;
     box-shadow: none;
@@ -215,11 +218,11 @@ button.tv-btn-recording:hover {
 button.tv-btn-secondary {
     background-image: none;
     background-color: #FFFFFF;
-    color: #4B5563;
+    color: #374151;
     border: 1px solid #E5E7EB;
-    border-radius: 8px;
-    padding: 6px 11px;
-    font-size: 12px;
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-size: 12.5px;
     font-weight: 500;
     box-shadow: none;
 }
@@ -230,20 +233,130 @@ button.tv-btn-secondary:hover {
     border-color: #D1D5DB;
 }
 
-.tv-hist-row {
-    background-color: #FAFAFB;
-    border: 1px solid #ECEEF2;
+/* Home editorial hero */
+.tv-hero-headline {
+    font-size: 28px;
+    font-weight: 700;
+    color: #111827;
+}
+
+.tv-card-white {
+    background-color: #FFFFFF;
+    border: 1px solid #EAECEF;
+    border-radius: 16px;
+    padding: 6px 20px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.tv-shortcut-row {
+    padding: 13px 0px;
+    border-bottom: 1px solid #F1F3F5;
+}
+
+.tv-shortcut-row-last {
+    padding: 13px 0px;
+    border-bottom: none;
+}
+
+.tv-shortcut-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #111827;
+}
+
+.tv-shortcut-desc {
+    font-size: 12px;
+    color: #6B7280;
+}
+
+.tv-keycap {
+    background-color: #FFFFFF;
+    color: #111827;
+    border: 1px solid #CBD5E1;
+    border-bottom-width: 2px;
+    border-radius: 8px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.tv-keycap-accent {
+    background-color: #EFF6FF;
+    color: #1E40AF;
+    border: 1px solid #BFDBFE;
+    border-bottom-width: 2px;
+    border-radius: 8px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.tv-right-card {
+    background-color: #F6F7F9;
+    border-radius: 16px;
+    padding: 16px;
+}
+
+.tv-stat-val {
+    font-size: 15px;
+    font-weight: 700;
+    color: #111827;
+}
+
+.tv-stat-lbl {
+    font-size: 12px;
+    color: #6B7280;
+}
+
+.tv-section-heading {
+    font-size: 14px;
+    font-weight: 600;
+    color: #374151;
+}
+
+.tv-version-footer {
+    font-size: 11px;
+    color: #9CA3AF;
+}
+
+/* History & Settings */
+.tv-page-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: #111827;
+}
+
+entry.tv-search {
+    background-image: none;
+    background-color: #F6F7F9;
+    color: #111827;
+    border: 1px solid #E5E7EB;
     border-radius: 10px;
-    padding: 12px 14px;
+    padding: 7px 12px;
+    min-height: 20px;
+    box-shadow: none;
+}
+
+entry.tv-search:focus {
+    background-color: #FFFFFF;
+    border-color: #2563EB;
+}
+
+.tv-hist-row {
+    background-color: #F9FAFB;
+    border: 1px solid #ECEEF2;
+    border-radius: 12px;
+    padding: 12px 15px;
 }
 
 .tv-hist-row:hover {
-    background-color: #F4F5F7;
+    background-color: #F3F4F6;
     border-color: #DFE3EA;
 }
 
 .tv-hist-text {
-    font-size: 14px;
+    font-size: 13.5px;
     color: #111827;
 }
 
@@ -275,47 +388,41 @@ button.tv-link-danger:hover {
     color: #9CA3AF;
 }
 
-.tv-page-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: #111827;
-}
-
 .tv-settings-group {
-    background-color: #FAFAFB;
+    background-color: #F9FAFB;
     border: 1px solid #ECEEF2;
-    border-radius: 10px;
-    padding: 4px 16px;
+    border-radius: 14px;
+    padding: 4px 18px;
 }
 
 .tv-setting-row {
-    padding: 11px 0px;
+    padding: 12px 0px;
     border-bottom: 1px solid #ECEEF2;
 }
 
 .tv-setting-row-last {
-    padding: 11px 0px;
+    padding: 12px 0px;
     border-bottom: none;
 }
 
 .tv-setting-label {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
-    color: #18181B;
+    color: #111827;
 }
 
 .tv-setting-desc {
-    font-size: 11px;
+    font-size: 11.5px;
     color: #6B7280;
 }
 
 combobox button.combo {
     background-image: none;
     background-color: #FFFFFF;
-    color: #18181B;
+    color: #111827;
     border: 1px solid #D1D5DB;
-    border-radius: 7px;
-    padding: 4px 10px;
+    border-radius: 8px;
+    padding: 5px 10px;
     box-shadow: none;
 }
 
@@ -441,13 +548,14 @@ GVariant* build_dbusmenu_layout() {
     GVariantBuilder children;
     g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
     g_variant_builder_add_value(&children, make_menu_item(1, "打开 Typevoice 主页"));
-    g_variant_builder_add_value(&children, make_menu_item(2, "开始 / 停止录音"));
-    g_variant_builder_add_value(&children, make_menu_item(3, "", true, true));
-    g_variant_builder_add_value(&children, make_menu_item(4, "偏好设置..."));
-    g_variant_builder_add_value(&children, make_menu_item(5, "选择麦克风"));
-    g_variant_builder_add_value(&children, make_menu_item(6, "", true, true));
-    g_variant_builder_add_value(&children, make_menu_item(7, "版本 1.0.0", false));
-    g_variant_builder_add_value(&children, make_menu_item(8, "退出 Typevoice"));
+    g_variant_builder_add_value(&children, make_menu_item(2, "显示历史记录"));
+    g_variant_builder_add_value(&children, make_menu_item(3, "开始 / 停止录音"));
+    g_variant_builder_add_value(&children, make_menu_item(4, "", true, true));
+    g_variant_builder_add_value(&children, make_menu_item(5, "偏好设置..."));
+    g_variant_builder_add_value(&children, make_menu_item(6, "选择麦克风"));
+    g_variant_builder_add_value(&children, make_menu_item(7, "", true, true));
+    g_variant_builder_add_value(&children, make_menu_item(8, "版本 1.0.0", false));
+    g_variant_builder_add_value(&children, make_menu_item(9, "退出 Typevoice"));
 
     return g_variant_new("(u(ia{sv}av))", 1u, 0, &root_props, &children);
 }
@@ -455,7 +563,7 @@ GVariant* build_dbusmenu_layout() {
 }  // namespace
 
 // ============================================================================
-// HudOverlay — Pure-black minimalist bottom-center pill
+// HudOverlay — Crisp light frosted bottom-center pill
 // ============================================================================
 
 HudOverlay::~HudOverlay() {
@@ -611,12 +719,10 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     const double pw = w - px * 2.0, ph = h - py * 2.0;
     const double cy = py + ph * 0.5;
 
-    // Subtle soft shadow
     cairo_rounded_rect(cr, px, py + 2.0, pw, ph, ph * 0.5);
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.12);
     cairo_fill(cr);
 
-    // Clean light frosted white pill body
     cairo_rounded_rect(cr, px, py, pw, ph, ph * 0.5);
     cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.97);
     cairo_fill_preserve(cr);
@@ -637,7 +743,6 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     const double icon_x = px + 22.0;
 
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
-        // Fresh coral red recording dot
         cairo_arc(cr, icon_x, cy, 4.5, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.94, 0.27, 0.27, 1.0);
         cairo_fill(cr);
@@ -650,7 +755,6 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
         draw_pango_text(cr, format_mmss(sec), "Monospace 9.5",
                         icon_x + 68.0, cy, 0.42, 0.45, 0.50, 1.0);
 
-        // Clean fresh sky-blue level bars
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_width(cr, 2.2);
         const double start_x = px + pw - 18.0 - static_cast<double>(bars_.size() - 1) * 5.2;
@@ -694,7 +798,7 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
 }
 
 // ============================================================================
-// MainWindow — Clean Pure-Black Native Utility
+// MainWindow — Airy Light 3-Column Editorial Layout (940 x 580, ~1.62 Golden Ratio)
 // ============================================================================
 
 MainWindow::~MainWindow() { shutdown(); }
@@ -718,7 +822,7 @@ void MainWindow::shutdown() {
 
 void MainWindow::apply_css() {
     GtkCssProvider* provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(provider, kNativeBlackCss, -1, nullptr);
+    gtk_css_provider_load_from_data(provider, kEditorialLightCss, -1, nullptr);
     gtk_style_context_add_provider_for_screen(
         gdk_screen_get_default(), GTK_STYLE_PROVIDER(provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -765,9 +869,9 @@ void MainWindow::init(Config* cfg,
 
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(window_), "Typevoice");
-    // Golden ratio ~1.618:1 (840 x 520)
-    gtk_window_set_default_size(GTK_WINDOW(window_), 840, 520);
-    gtk_widget_set_size_request(window_, 720, 445);
+    // Golden ratio ~1.62:1 (940 x 580)
+    gtk_window_set_default_size(GTK_WINDOW(window_), 940, 580);
+    gtk_widget_set_size_request(window_, 820, 510);
     gtk_window_set_position(GTK_WINDOW(window_), GTK_WIN_POS_CENTER);
     gtk_style_context_add_class(gtk_widget_get_style_context(window_), "tv-window");
 
@@ -784,15 +888,17 @@ void MainWindow::init(Config* cfg,
     gtk_box_pack_start(GTK_BOX(hbox), build_sidebar(), FALSE, FALSE, 0);
 
     stack_ = gtk_stack_new();
-    gtk_stack_set_transition_type(GTK_STACK(stack_), GTK_STACK_TRANSITION_TYPE_NONE);
+    gtk_stack_set_transition_type(GTK_STACK(stack_), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    gtk_stack_set_transition_duration(GTK_STACK(stack_), 120);
+    gtk_stack_add_named(GTK_STACK(stack_), build_home_page(), "home");
     gtk_stack_add_named(GTK_STACK(stack_), build_history_page(), "history");
     gtk_stack_add_named(GTK_STACK(stack_), build_settings_page(), "settings");
     gtk_box_pack_start(GTK_BOX(hbox), stack_, TRUE, TRUE, 0);
 
-    select_page("history");
-    refresh_history_list();
+    select_page("home");
     populate_audio_devices();
-    update_sidebar_meta();
+    refresh_home_dynamic();
+    refresh_history_list();
 
     ui_tick_id_ = g_timeout_add(250, on_timer_tick, this);
     health_timer_id_ = g_timeout_add(3000, on_health_poll_timer, this);
@@ -810,14 +916,17 @@ void MainWindow::init(Config* cfg,
 }
 
 GtkWidget* MainWindow::build_sidebar() {
-    GtkWidget* side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_size_request(side, 168, -1);
-    gtk_container_set_border_width(GTK_CONTAINER(side), 14);
-    gtk_style_context_add_class(gtk_widget_get_style_context(side), "tv-sidebar");
+    GtkWidget* wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(wrap), "tv-sidebar-wrap");
 
-    // Brand row
-    GtkWidget* brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
-    gtk_widget_set_margin_bottom(brand, 14);
+    GtkWidget* side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_size_request(side, 196, -1);
+    gtk_style_context_add_class(gtk_widget_get_style_context(side), "tv-sidebar");
+    gtk_box_pack_start(GTK_BOX(wrap), side, TRUE, TRUE, 0);
+
+    // Brand row: icon + Typevoice + Local pill
+    GtkWidget* brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_bottom(brand, 16);
     std::string icon_path = find_icon_path();
     GtkWidget* icon_w = nullptr;
     if (!icon_path.empty()) {
@@ -834,62 +943,247 @@ GtkWidget* MainWindow::build_sidebar() {
     }
     GtkWidget* title = gtk_label_new("Typevoice");
     gtk_style_context_add_class(gtk_widget_get_style_context(title), "tv-brand-title");
+    GtkWidget* tag = gtk_label_new("Local");
+    gtk_widget_set_valign(tag, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(tag), "tv-brand-tag");
+
     gtk_box_pack_start(GTK_BOX(brand), icon_w, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(brand), title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(brand), tag, FALSE, FALSE, 2);
     gtk_box_pack_start(GTK_BOX(side), brand, FALSE, FALSE, 0);
 
-    // Nav buttons
-    nav_history_btn_ = gtk_button_new_with_label("听写记录");
-    gtk_widget_set_halign(gtk_bin_get_child(GTK_BIN(nav_history_btn_)), GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(nav_history_btn_), "tv-nav-btn");
-    g_signal_connect(G_OBJECT(nav_history_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-        static_cast<MainWindow*>(d)->select_page("history");
-    }), this);
+    // Nav items
+    auto make_nav = [&](const char* label, const char* page_name) -> GtkWidget* {
+        GtkWidget* btn = gtk_button_new_with_label(label);
+        gtk_widget_set_halign(gtk_bin_get_child(GTK_BIN(btn)), GTK_ALIGN_START);
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn), "tv-nav-btn");
+        auto* ctx = new std::pair<MainWindow*, std::string>(this, page_name);
+        auto cb = +[](GtkButton*, gpointer d) {
+            auto* p = static_cast<std::pair<MainWindow*, std::string>*>(d);
+            p->first->select_page(p->second.c_str());
+        };
+        auto free_cb = [](gpointer d, GClosure*) {
+            delete static_cast<std::pair<MainWindow*, std::string>*>(d);
+        };
+        g_signal_connect_data(G_OBJECT(btn), "clicked", G_CALLBACK(cb), ctx, free_cb, static_cast<GConnectFlags>(0));
+        return btn;
+    };
 
-    nav_settings_btn_ = gtk_button_new_with_label("偏好设置");
-    gtk_widget_set_halign(gtk_bin_get_child(GTK_BIN(nav_settings_btn_)), GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(nav_settings_btn_), "tv-nav-btn");
-    g_signal_connect(G_OBJECT(nav_settings_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-        static_cast<MainWindow*>(d)->select_page("settings");
-    }), this);
+    nav_home_btn_ = make_nav("  首页", "home");
+    nav_history_btn_ = make_nav("  历史记录", "history");
+    nav_settings_btn_ = make_nav("  偏好设置", "settings");
 
+    gtk_box_pack_start(GTK_BOX(side), nav_home_btn_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(side), nav_history_btn_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(side), nav_settings_btn_, FALSE, FALSE, 0);
 
     // Spacer
     gtk_box_pack_start(GTK_BOX(side), gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), TRUE, TRUE, 0);
 
-    // Bottom quiet status
-    GtkWidget* foot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_style_context_add_class(gtk_widget_get_style_context(foot), "tv-sidebar-footer");
+    // Bottom floating status & record card (like Typeless's bottom card)
+    GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_style_context_add_class(gtk_widget_get_style_context(card), "tv-sidebar-card");
 
     GtkWidget* status_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     engine_dot_ = gtk_label_new("●");
     gtk_style_context_add_class(gtk_widget_get_style_context(engine_dot_), "tv-dot-warn");
-    engine_label_ = gtk_label_new("检测引擎...");
-    gtk_style_context_add_class(gtk_widget_get_style_context(engine_label_), "tv-status-text");
+    engine_label_ = gtk_label_new("检测引擎中...");
+    gtk_style_context_add_class(gtk_widget_get_style_context(engine_label_), "tv-status-title");
     gtk_box_pack_start(GTK_BOX(status_row), engine_dot_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(status_row), engine_label_, FALSE, FALSE, 0);
 
-    hotkey_label_ = gtk_label_new("快捷键：Right Alt");
-    gtk_widget_set_halign(hotkey_label_, GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(hotkey_label_), "tv-hotkey-meta");
+    GtkWidget* sub = gtk_label_new("Qwen3-ASR · 本地无限字数");
+    gtk_widget_set_halign(sub, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(sub), "tv-status-sub");
 
-    gtk_box_pack_start(GTK_BOX(foot), status_row, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(foot), hotkey_label_, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(side), foot, FALSE, FALSE, 0);
+    sidebar_record_btn_ = gtk_button_new_with_label("开始说话");
+    gtk_style_context_add_class(gtk_widget_get_style_context(sidebar_record_btn_), "tv-btn-blue");
+    g_signal_connect(G_OBJECT(sidebar_record_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* self = static_cast<MainWindow*>(d);
+        if (self->on_toggle_record_) self->on_toggle_record_();
+    }), this);
 
-    return side;
+    gtk_box_pack_start(GTK_BOX(card), status_row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), sub, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), sidebar_record_btn_, FALSE, FALSE, 4);
+    gtk_box_pack_end(GTK_BOX(side), card, FALSE, FALSE, 0);
+
+    return wrap;
+}
+
+GtkWidget* MainWindow::build_home_page() {
+    GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll), FALSE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
+
+    GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 22);
+    gtk_container_set_border_width(GTK_CONTAINER(outer), 26);
+    gtk_container_add(GTK_CONTAINER(scroll), outer);
+
+    // --- Center Column (Headline + Shortcut Keycaps Card + Recent Dictations) ---
+    GtkWidget* center = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    gtk_box_pack_start(GTK_BOX(outer), center, TRUE, TRUE, 0);
+
+    GtkWidget* headline = gtk_label_new("说话，不要打字");
+    gtk_widget_set_halign(headline, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(headline), "tv-hero-headline");
+    gtk_box_pack_start(GTK_BOX(center), headline, FALSE, FALSE, 0);
+
+    // Shortcut Keycaps Card
+    GtkWidget* sc_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(sc_card), "tv-card-white");
+
+    // Row 1: Dictate
+    GtkWidget* r1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r1), "tv-shortcut-row");
+    GtkWidget* r1_l = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget* r1_t = gtk_label_new("语音输入");
+    gtk_widget_set_halign(r1_t, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r1_t), "tv-shortcut-title");
+    home_mode_desc_ = gtk_label_new("轻按一下开始说话，再按一下自动上屏");
+    gtk_widget_set_halign(home_mode_desc_, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(home_mode_desc_), "tv-shortcut-desc");
+    gtk_box_pack_start(GTK_BOX(r1_l), r1_t, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r1_l), home_mode_desc_, FALSE, FALSE, 0);
+    home_hotkey_cap_ = gtk_label_new("Right Alt");
+    gtk_widget_set_valign(home_hotkey_cap_, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(home_hotkey_cap_), "tv-keycap-accent");
+    gtk_box_pack_start(GTK_BOX(r1), r1_l, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(r1), home_hotkey_cap_, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sc_card), r1, FALSE, FALSE, 0);
+
+    // Row 2: Cancel
+    GtkWidget* r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r2), "tv-shortcut-row");
+    GtkWidget* r2_l = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget* r2_t = gtk_label_new("取消本次录音");
+    gtk_widget_set_halign(r2_t, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r2_t), "tv-shortcut-title");
+    GtkWidget* r2_d = gtk_label_new("说错了随时中断，不会粘贴到输入框");
+    gtk_widget_set_halign(r2_d, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r2_d), "tv-shortcut-desc");
+    gtk_box_pack_start(GTK_BOX(r2_l), r2_t, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r2_l), r2_d, FALSE, FALSE, 0);
+    GtkWidget* cap_esc = gtk_label_new("Esc");
+    gtk_widget_set_valign(cap_esc, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(cap_esc), "tv-keycap");
+    gtk_box_pack_start(GTK_BOX(r2), r2_l, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(r2), cap_esc, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sc_card), r2, FALSE, FALSE, 0);
+
+    // Row 3: Quick Terminal / App Paste
+    GtkWidget* r3 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r3), "tv-shortcut-row-last");
+    GtkWidget* r3_l = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget* r3_t = gtk_label_new("全场景光标直出");
+    gtk_widget_set_halign(r3_t, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r3_t), "tv-shortcut-title");
+    GtkWidget* r3_d = gtk_label_new("自动区分终端与普通应用，粘贴后还原剪贴板");
+    gtk_widget_set_halign(r3_d, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(r3_d), "tv-shortcut-desc");
+    gtk_box_pack_start(GTK_BOX(r3_l), r3_t, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r3_l), r3_d, FALSE, FALSE, 0);
+    GtkWidget* cap_auto = gtk_label_new("Ctrl + V");
+    gtk_widget_set_valign(cap_auto, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(cap_auto), "tv-keycap");
+    gtk_box_pack_start(GTK_BOX(r3), r3_l, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(r3), cap_auto, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sc_card), r3, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(center), sc_card, FALSE, FALSE, 0);
+
+    // Recent dictations header + list
+    GtkWidget* rec_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* rec_title = gtk_label_new("最近听写");
+    gtk_widget_set_halign(rec_title, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(rec_title), "tv-section-heading");
+    GtkWidget* all_btn = gtk_button_new_with_label("查看全部 →");
+    gtk_style_context_add_class(gtk_widget_get_style_context(all_btn), "tv-link-btn");
+    g_signal_connect(G_OBJECT(all_btn), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<MainWindow*>(d)->select_page("history");
+    }), this);
+    gtk_box_pack_start(GTK_BOX(rec_hdr), rec_title, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(rec_hdr), all_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(center), rec_hdr, FALSE, FALSE, 0);
+
+    home_recent_box_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_pack_start(GTK_BOX(center), home_recent_box_, FALSE, FALSE, 0);
+
+    // --- Right Rail (Stats Card + Active Mic Card + Version) ---
+    GtkWidget* right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_widget_set_size_request(right, 204, -1);
+    gtk_widget_set_margin_top(right, 48);
+    gtk_box_pack_end(GTK_BOX(outer), right, FALSE, FALSE, 0);
+
+    // Stats card
+    GtkWidget* stats_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_style_context_add_class(gtk_widget_get_style_context(stats_card), "tv-right-card");
+
+    auto add_stat_row = [&](const char* lbl, GtkWidget*& val_out, const char* init_val) {
+        GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget* l = gtk_label_new(lbl);
+        gtk_widget_set_halign(l, GTK_ALIGN_START);
+        gtk_style_context_add_class(gtk_widget_get_style_context(l), "tv-stat-lbl");
+        val_out = gtk_label_new(init_val);
+        gtk_widget_set_halign(val_out, GTK_ALIGN_END);
+        gtk_style_context_add_class(gtk_widget_get_style_context(val_out), "tv-stat-val");
+        gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+        gtk_box_pack_end(GTK_BOX(row), val_out, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(stats_card), row, FALSE, FALSE, 0);
+    };
+
+    add_stat_row("累计输出", stat_chars_lbl_, "0 字");
+    add_stat_row("听写次数", stat_sessions_lbl_, "0 次");
+    add_stat_row("平均延迟", stat_latency_lbl_, "-- ms");
+
+    gtk_box_pack_start(GTK_BOX(right), stats_card, FALSE, FALSE, 0);
+
+    // Active microphone quick card
+    GtkWidget* mic_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_style_context_add_class(gtk_widget_get_style_context(mic_card), "tv-right-card");
+    GtkWidget* mic_t = gtk_label_new("当前麦克风");
+    gtk_widget_set_halign(mic_t, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(mic_t), "tv-shortcut-title");
+
+    home_mic_lbl_ = gtk_label_new("系统默认麦克风");
+    gtk_widget_set_halign(home_mic_lbl_, GTK_ALIGN_START);
+    gtk_label_set_ellipsize(GTK_LABEL(home_mic_lbl_), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(home_mic_lbl_), 20);
+    gtk_style_context_add_class(gtk_widget_get_style_context(home_mic_lbl_), "tv-shortcut-desc");
+
+    GtkWidget* switch_mic_btn = gtk_button_new_with_label("切换设备 →");
+    gtk_widget_set_halign(switch_mic_btn, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(switch_mic_btn), "tv-link-btn");
+    g_signal_connect(G_OBJECT(switch_mic_btn), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<MainWindow*>(d)->select_page("settings");
+    }), this);
+
+    gtk_box_pack_start(GTK_BOX(mic_card), mic_t, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(mic_card), home_mic_lbl_, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(mic_card), switch_mic_btn, FALSE, FALSE, 2);
+    gtk_box_pack_start(GTK_BOX(right), mic_card, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(right), gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), TRUE, TRUE, 0);
+
+    GtkWidget* ver = gtk_label_new("版本 v1.0.0 · 本地引擎");
+    gtk_widget_set_halign(ver, GTK_ALIGN_END);
+    gtk_style_context_add_class(gtk_widget_get_style_context(ver), "tv-version-footer");
+    gtk_box_pack_end(GTK_BOX(right), ver, FALSE, FALSE, 0);
+
+    return scroll;
 }
 
 GtkWidget* MainWindow::build_history_page() {
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_container_set_border_width(GTK_CONTAINER(page), 18);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 24);
 
-    // Clean top toolbar
+    GtkWidget* title = gtk_label_new("历史记录");
+    gtk_widget_set_halign(title, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(title), "tv-page-title");
+    gtk_box_pack_start(GTK_BOX(page), title, FALSE, FALSE, 0);
+
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_style_context_add_class(gtk_widget_get_style_context(bar), "tv-toolbar");
-
     search_entry_ = gtk_search_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(search_entry_), "搜索听写记录...");
     gtk_style_context_add_class(gtk_widget_get_style_context(search_entry_), "tv-search");
@@ -899,9 +1193,9 @@ GtkWidget* MainWindow::build_history_page() {
         self->refresh_history_list();
     }), this);
 
-    record_btn_ = gtk_button_new_with_label("开始录音");
-    gtk_style_context_add_class(gtk_widget_get_style_context(record_btn_), "tv-btn-primary");
-    g_signal_connect(G_OBJECT(record_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+    history_record_btn_ = gtk_button_new_with_label("开始说话");
+    gtk_style_context_add_class(gtk_widget_get_style_context(history_record_btn_), "tv-btn-blue");
+    g_signal_connect(G_OBJECT(history_record_btn_), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* self = static_cast<MainWindow*>(d);
         if (self->on_toggle_record_) self->on_toggle_record_();
     }), this);
@@ -915,7 +1209,7 @@ GtkWidget* MainWindow::build_history_page() {
         if (export_history_markdown(self->history_, out)) {
             gtk_button_set_label(btn, "已导出");
             g_timeout_add(1500, [](gpointer b) -> gboolean {
-                gtk_button_set_label(GTK_BUTTON(b), "导出");
+                if (GTK_IS_BUTTON(b)) gtk_button_set_label(GTK_BUTTON(b), "导出");
                 return G_SOURCE_REMOVE;
             }, btn);
         }
@@ -928,15 +1222,15 @@ GtkWidget* MainWindow::build_history_page() {
         self->history_.clear();
         save_history_file(self->history_);
         self->refresh_history_list();
+        self->refresh_home_dynamic();
     }), this);
 
     gtk_box_pack_start(GTK_BOX(bar), search_entry_, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(bar), record_btn_, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), history_record_btn_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), export_btn_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), clear_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
 
-    // Scrollable history list
     GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll), FALSE);
@@ -955,7 +1249,7 @@ GtkWidget* MainWindow::build_settings_page() {
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
 
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 24);
     gtk_container_add(GTK_CONTAINER(scroll), page);
 
     GtkWidget* title = gtk_label_new("偏好设置");
@@ -1017,14 +1311,14 @@ GtkWidget* MainWindow::build_settings_page() {
             self->cfg_->polish = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(self->polish_check_));
             save_config_file(*self->cfg_);
         }
-        self->update_sidebar_meta();
+        self->refresh_home_dynamic();
         if (hk_changed && self->on_hotkey_changed_) self->on_hotkey_changed_();
     });
 
     // 1. Audio input device
     GtkWidget* dev_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     device_combo_ = gtk_combo_box_text_new();
-    gtk_widget_set_size_request(device_combo_, 210, -1);
+    gtk_widget_set_size_request(device_combo_, 220, -1);
     GList* cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(device_combo_));
     if (cells && GTK_IS_CELL_RENDERER_TEXT(cells->data)) {
         g_object_set(cells->data, "ellipsize", PANGO_ELLIPSIZE_END, "max-width-chars", 24, nullptr);
@@ -1034,7 +1328,9 @@ GtkWidget* MainWindow::build_settings_page() {
     GtkWidget* refresh_btn = gtk_button_new_with_label("刷新");
     gtk_style_context_add_class(gtk_widget_get_style_context(refresh_btn), "tv-btn-secondary");
     g_signal_connect(G_OBJECT(refresh_btn), "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-        static_cast<MainWindow*>(d)->populate_audio_devices();
+        auto* self = static_cast<MainWindow*>(d);
+        self->populate_audio_devices();
+        self->refresh_home_dynamic();
     }), this);
     gtk_box_pack_start(GTK_BOX(dev_box), device_combo_, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(dev_box), refresh_btn, FALSE, FALSE, 0);
@@ -1084,7 +1380,6 @@ GtkWidget* MainWindow::build_settings_page() {
     g_signal_connect(G_OBJECT(polish_check_), "toggled", on_changed, this);
     add_row("口语整理", "去除口癖与句中口误（需服务端配置模型）", polish_check_, true);
 
-    // Sync initial values
     updating_settings_ui_ = true;
     {
         std::lock_guard<std::mutex> lk(*cfg_mtx_);
@@ -1108,6 +1403,7 @@ void MainWindow::select_page(const char* page_name) {
         if (on) gtk_style_context_add_class(sc, "active");
         else gtk_style_context_remove_class(sc, "active");
     };
+    set_active(nav_home_btn_, std::strcmp(page_name, "home") == 0);
     set_active(nav_history_btn_, std::strcmp(page_name, "history") == 0);
     set_active(nav_settings_btn_, std::strcmp(page_name, "settings") == 0);
 }
@@ -1137,21 +1433,65 @@ void MainWindow::populate_audio_devices() {
     updating_settings_ui_ = false;
 }
 
-void MainWindow::update_sidebar_meta() {
-    std::string hk;
+void MainWindow::refresh_home_dynamic() {
+    Config snap;
     {
         std::lock_guard<std::mutex> lk(*cfg_mtx_);
-        hk = cfg_->hotkey;
+        snap = *cfg_;
     }
-    std::string text = "快捷键：" + hotkey_display_name(hk);
-    gtk_label_set_text(GTK_LABEL(hotkey_label_), text.c_str());
+
+    gtk_label_set_text(GTK_LABEL(home_hotkey_cap_), hotkey_display_name(snap.hotkey).c_str());
+    gtk_label_set_text(GTK_LABEL(home_mode_desc_),
+                       snap.mode == "toggle"
+                           ? "轻按一下开始说话，再按一下自动上屏"
+                           : "按住快捷键说话，松开自动上屏");
+
+    UsageStats st = compute_stats(history_);
+    gtk_label_set_text(GTK_LABEL(stat_chars_lbl_), format_chars_compact(st.total_chars).c_str());
+    std::string sess = std::to_string(st.total_sessions) + " 次";
+    gtk_label_set_text(GTK_LABEL(stat_sessions_lbl_), sess.c_str());
+    if (st.avg_latency_ms > 0.5) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.0f ms", st.avg_latency_ms);
+        gtk_label_set_text(GTK_LABEL(stat_latency_lbl_), buf);
+    } else {
+        gtk_label_set_text(GTK_LABEL(stat_latency_lbl_), "-- ms");
+    }
+
+    std::string mic_label = "系统默认麦克风";
+    for (const auto& d : devices_) {
+        if (d.backend == snap.backend && d.id == snap.device) {
+            mic_label = d.label;
+            break;
+        }
+    }
+    gtk_label_set_text(GTK_LABEL(home_mic_lbl_), mic_label.c_str());
+
+    // Refresh recent 3 items on home page
+    GList* children = gtk_container_get_children(GTK_CONTAINER(home_recent_box_));
+    for (GList* it = children; it != nullptr; it = it->next) {
+        gtk_widget_destroy(GTK_WIDGET(it->data));
+    }
+    g_list_free(children);
+
+    int count = 0;
+    for (auto it = history_.rbegin(); it != history_.rend() && count < 3; ++it, ++count) {
+        gtk_box_pack_start(GTK_BOX(home_recent_box_), create_history_row(*it, true), FALSE, FALSE, 0);
+    }
+    if (count == 0) {
+        GtkWidget* empty = gtk_label_new("还没有听写记录，按下快捷键试说一句话吧");
+        gtk_widget_set_halign(empty, GTK_ALIGN_START);
+        gtk_style_context_add_class(gtk_widget_get_style_context(empty), "tv-empty-label");
+        gtk_box_pack_start(GTK_BOX(home_recent_box_), empty, FALSE, FALSE, 6);
+    }
+    gtk_widget_show_all(home_recent_box_);
 }
 
 void MainWindow::update_engine_badge(bool online) {
     GtkStyleContext* sc = gtk_widget_get_style_context(engine_dot_);
     gtk_style_context_remove_class(sc, online ? "tv-dot-warn" : "tv-dot-ok");
     gtk_style_context_add_class(sc, online ? "tv-dot-ok" : "tv-dot-warn");
-    gtk_label_set_text(GTK_LABEL(engine_label_), online ? "引擎已就绪" : "服务未连接");
+    gtk_label_set_text(GTK_LABEL(engine_label_), online ? "本地引擎就绪" : "服务未连接");
 }
 
 void MainWindow::copy_text_with_feedback(const std::string& text, GtkWidget* btn) {
@@ -1165,8 +1505,8 @@ void MainWindow::copy_text_with_feedback(const std::string& text, GtkWidget* btn
     }, btn);
 }
 
-GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry) {
-    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compact) {
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
     gtk_style_context_add_class(gtk_widget_get_style_context(row), "tv-hist-row");
 
     GtkWidget* text_lbl = gtk_label_new(entry.text.c_str());
@@ -1174,7 +1514,7 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry) {
     gtk_label_set_xalign(GTK_LABEL(text_lbl), 0.0f);
     gtk_label_set_line_wrap(GTK_LABEL(text_lbl), TRUE);
     gtk_label_set_line_wrap_mode(GTK_LABEL(text_lbl), PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_max_width_chars(GTK_LABEL(text_lbl), 42);
+    gtk_label_set_max_width_chars(GTK_LABEL(text_lbl), compact ? 38 : 48);
     gtk_label_set_selectable(GTK_LABEL(text_lbl), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(text_lbl), "tv-hist-text");
 
@@ -1195,31 +1535,33 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry) {
         auto* p = static_cast<Pair*>(d);
         p->first->copy_text_with_feedback(p->second, GTK_WIDGET(b));
     };
-    auto copy_free = [](gpointer d, GClosure*) {
+    auto free_pair = [](gpointer d, GClosure*) {
         delete static_cast<std::pair<MainWindow*, std::string>*>(d);
     };
     g_signal_connect_data(G_OBJECT(copy_btn), "clicked", G_CALLBACK(copy_cb),
-                          copy_ctx, copy_free, static_cast<GConnectFlags>(0));
-
-    GtkWidget* del_btn = gtk_button_new_with_label("删除");
-    gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-btn");
-    gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-danger");
-    auto* del_ctx = new std::pair<MainWindow*, std::string>(this, entry.id);
-    auto del_cb = +[](GtkButton*, gpointer d) {
-        using Pair = std::pair<MainWindow*, std::string>;
-        auto* p = static_cast<Pair*>(d);
-        auto& h = p->first->history_;
-        h.erase(std::remove_if(h.begin(), h.end(), [&](const HistoryEntry& e) {
-            return e.id == p->second;
-        }), h.end());
-        save_history_file(h);
-        p->first->refresh_history_list();
-    };
-    g_signal_connect_data(G_OBJECT(del_btn), "clicked", G_CALLBACK(del_cb),
-                          del_ctx, copy_free, static_cast<GConnectFlags>(0));
+                          copy_ctx, free_pair, static_cast<GConnectFlags>(0));
 
     gtk_box_pack_start(GTK_BOX(bottom), meta_lbl, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(bottom), del_btn, FALSE, FALSE, 0);
+    if (!compact) {
+        GtkWidget* del_btn = gtk_button_new_with_label("删除");
+        gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-btn");
+        gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-danger");
+        auto* del_ctx = new std::pair<MainWindow*, std::string>(this, entry.id);
+        auto del_cb = +[](GtkButton*, gpointer d) {
+            using Pair = std::pair<MainWindow*, std::string>;
+            auto* p = static_cast<Pair*>(d);
+            auto& h = p->first->history_;
+            h.erase(std::remove_if(h.begin(), h.end(), [&](const HistoryEntry& e) {
+                return e.id == p->second;
+            }), h.end());
+            save_history_file(h);
+            p->first->refresh_history_list();
+            p->first->refresh_home_dynamic();
+        };
+        g_signal_connect_data(G_OBJECT(del_btn), "clicked", G_CALLBACK(del_cb),
+                              del_ctx, free_pair, static_cast<GConnectFlags>(0));
+        gtk_box_pack_end(GTK_BOX(bottom), del_btn, FALSE, FALSE, 0);
+    }
     gtk_box_pack_end(GTK_BOX(bottom), copy_btn, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(row), text_lbl, FALSE, FALSE, 0);
@@ -1241,13 +1583,12 @@ void MainWindow::refresh_history_list() {
             std::string hay = to_lower_ascii(it->text + " " + it->language);
             if (hay.find(q) == std::string::npos) continue;
         }
-        gtk_box_pack_start(GTK_BOX(history_list_box_), create_history_row(*it), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(history_list_box_), create_history_row(*it, false), FALSE, FALSE, 0);
         ++shown;
     }
 
     if (shown == 0) {
-        GtkWidget* empty = gtk_label_new(q.empty() ? "暂无听写记录，轻按快捷键或点击「开始录音」即可输入"
-                                                   : "没有匹配的听写记录");
+        GtkWidget* empty = gtk_label_new(q.empty() ? "暂无听写记录" : "没有匹配的听写记录");
         gtk_style_context_add_class(gtk_widget_get_style_context(empty), "tv-empty-label");
         gtk_widget_set_margin_top(empty, 48);
         gtk_box_pack_start(GTK_BOX(history_list_box_), empty, FALSE, FALSE, 0);
@@ -1277,26 +1618,31 @@ void MainWindow::set_dictation_state(UiState state, const std::string&) {
         std::unique_ptr<std::pair<MainWindow*, UiState>> ctx(
             static_cast<std::pair<MainWindow*, UiState>*>(d));
         MainWindow* self = ctx->first;
-        if (!self->alive_.load() || !self->record_btn_) return G_SOURCE_REMOVE;
+        if (!self->alive_.load()) return G_SOURCE_REMOVE;
+
         bool was_rec = (self->ui_state_ == UiState::RecordingPTT || self->ui_state_ == UiState::RecordingHandsFree);
         bool now_rec = (ctx->second == UiState::RecordingPTT || ctx->second == UiState::RecordingHandsFree);
         if (now_rec && !was_rec) self->record_start_ = std::chrono::steady_clock::now();
         self->ui_state_ = ctx->second;
 
-        GtkStyleContext* sc = gtk_widget_get_style_context(self->record_btn_);
-        gtk_style_context_remove_class(sc, "tv-btn-primary");
-        gtk_style_context_remove_class(sc, "tv-btn-recording");
-
-        if (now_rec) {
-            gtk_style_context_add_class(sc, "tv-btn-recording");
-            gtk_button_set_label(GTK_BUTTON(self->record_btn_), "停止 00:00");
-        } else if (ctx->second == UiState::Processing) {
-            gtk_style_context_add_class(sc, "tv-btn-primary");
-            gtk_button_set_label(GTK_BUTTON(self->record_btn_), "识别中...");
-        } else {
-            gtk_style_context_add_class(sc, "tv-btn-primary");
-            gtk_button_set_label(GTK_BUTTON(self->record_btn_), "开始录音");
-        }
+        auto update_btn = [&](GtkWidget* btn) {
+            if (!btn) return;
+            GtkStyleContext* sc = gtk_widget_get_style_context(btn);
+            gtk_style_context_remove_class(sc, "tv-btn-blue");
+            gtk_style_context_remove_class(sc, "tv-btn-recording");
+            if (now_rec) {
+                gtk_style_context_add_class(sc, "tv-btn-recording");
+                gtk_button_set_label(GTK_BUTTON(btn), "停止 00:00");
+            } else if (ctx->second == UiState::Processing) {
+                gtk_style_context_add_class(sc, "tv-btn-blue");
+                gtk_button_set_label(GTK_BUTTON(btn), "识别中...");
+            } else {
+                gtk_style_context_add_class(sc, "tv-btn-blue");
+                gtk_button_set_label(GTK_BUTTON(btn), "开始说话");
+            }
+        };
+        update_btn(self->sidebar_record_btn_);
+        update_btn(self->history_record_btn_);
         return G_SOURCE_REMOVE;
     }, p);
 }
@@ -1310,6 +1656,7 @@ void MainWindow::add_entry_async(const HistoryEntry& entry) {
         if (!ctx->first->alive_.load()) return G_SOURCE_REMOVE;
         ctx->first->history_.push_back(ctx->second);
         ctx->first->refresh_history_list();
+        ctx->first->refresh_home_dynamic();
         return G_SOURCE_REMOVE;
     }, p);
 }
@@ -1326,7 +1673,8 @@ gboolean MainWindow::on_timer_tick(gpointer data) {
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - self->record_start_).count());
         std::string lbl = "停止 " + format_mmss(sec);
-        gtk_button_set_label(GTK_BUTTON(self->record_btn_), lbl.c_str());
+        if (self->sidebar_record_btn_) gtk_button_set_label(GTK_BUTTON(self->sidebar_record_btn_), lbl.c_str());
+        if (self->history_record_btn_) gtk_button_set_label(GTK_BUTTON(self->history_record_btn_), lbl.c_str());
     }
     return G_SOURCE_CONTINUE;
 }
@@ -1358,7 +1706,7 @@ void MainWindow::trigger_health_check_async() {
 }
 
 // ============================================================================
-// Ubuntu GNOME Top-Right System Tray (org.kde.StatusNotifierItem via GDBus)
+// Ubuntu GNOME Top-Right System Tray (SNI + com.canonical.dbusmenu)
 // ============================================================================
 
 GVariant* MainWindow::build_sni_icon_pixmap() const {
@@ -1416,18 +1764,15 @@ void MainWindow::init_status_notifier() {
     }
 
     static const GDBusInterfaceVTable vtable = {
-        // method_call
         +[](GDBusConnection*, const gchar*, const gchar*, const gchar*,
             const gchar* method_name, GVariant*, GDBusMethodInvocation* inv, gpointer data) {
             auto* self = static_cast<MainWindow*>(data);
             if (std::strcmp(method_name, "Activate") == 0 ||
-                std::strcmp(method_name, "SecondaryActivate") == 0 ||
-                std::strcmp(method_name, "ContextMenu") == 0) {
+                std::strcmp(method_name, "SecondaryActivate") == 0) {
                 self->toggle_visibility();
             }
             g_dbus_method_invocation_return_value(inv, nullptr);
         },
-        // get_property
         +[](GDBusConnection*, const gchar*, const gchar*, const gchar*,
             const gchar* prop, GError**, gpointer data) -> GVariant* {
             auto* self = static_cast<MainWindow*>(data);
@@ -1462,7 +1807,6 @@ void MainWindow::init_status_notifier() {
         return;
     }
 
-    // Register com.canonical.dbusmenu at /MenuBar (required by Ubuntu GNOME AppIndicators)
     menu_node_info_ = g_dbus_node_info_new_for_xml(kDbusMenuIntrospectionXml, &err);
     if (menu_node_info_) {
         static const GDBusInterfaceVTable menu_vtable = {
@@ -1483,14 +1827,17 @@ void MainWindow::init_status_notifier() {
                     g_variant_get(params, "(isvu)", &id, &ev, nullptr, nullptr);
                     if (ev && std::strcmp(ev, "clicked") == 0) {
                         if (id == 1) {
-                            self->select_page("history");
+                            self->select_page("home");
                             self->present();
                         } else if (id == 2) {
+                            self->select_page("history");
+                            self->present();
+                        } else if (id == 3) {
                             if (self->on_toggle_record_) self->on_toggle_record_();
-                        } else if (id == 4 || id == 5) {
+                        } else if (id == 5 || id == 6) {
                             self->select_page("settings");
                             self->present();
-                        } else if (id == 8) {
+                        } else if (id == 9) {
                             gtk_main_quit();
                         }
                     }
