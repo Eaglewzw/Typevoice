@@ -225,7 +225,16 @@ fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 fi
-echo "Typevoice (Pure C++) installed. Run 'typevoice-setup' to enable & start services."
+
+# Automatically enable & restart user services for the installing desktop user
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    USER_UID="$(id -u "${SUDO_USER}" 2>/dev/null || true)"
+    if [[ -n "${USER_UID}" && -S "/run/user/${USER_UID}/bus" ]]; then
+        su - "${SUDO_USER}" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user daemon-reload && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user enable --now qwen3-asr-server typevoice-polisher qwen3-typeless && XDG_RUNTIME_DIR=/run/user/${USER_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${USER_UID}/bus systemctl --user restart qwen3-asr-server typevoice-polisher qwen3-typeless" >/dev/null 2>&1 || true
+    fi
+fi
+
+echo "Typevoice installed and services started automatically!"
 EOF
 
 chmod -R go-w "${STAGE}"

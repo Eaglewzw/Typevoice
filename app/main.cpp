@@ -6,6 +6,7 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -81,6 +82,48 @@ void print_usage(const char* prog) {
               << "  --minimized            Start hidden in background (for systemd autostart)\n";
 }
 
+struct ManagedServices {
+    std::vector<pid_t> pids;
+
+    void spawn_if_executable(const char* path) {
+        if (access(path, X_OK) != 0) return;
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            execl(path, path, static_cast<char*>(nullptr));
+            _exit(127);
+        } else if (pid > 0) {
+            pids.push_back(pid);
+            std::cout << "[Typevoice] Auto-started background service: " << path << " (pid=" << pid << ")" << std::endl;
+        }
+    }
+
+    void ensure_running(const Config& cfg) {
+        if (cfg.server_url.find("127.0.0.1") == std::string::npos &&
+            cfg.server_url.find("localhost") == std::string::npos) {
+            return;
+        }
+        if (!check_server_health(cfg.server_url)) {
+            spawn_if_executable("/usr/bin/qwen3-asr-server");
+        }
+        if (!check_server_health("http://127.0.0.1:8001/health")) {
+            spawn_if_executable("/usr/bin/qwen3-polisher-server");
+        }
+    }
+
+    void stop_all() {
+        for (pid_t pid : pids) {
+            if (pid > 0) {
+                kill(pid, SIGTERM);
+                waitpid(pid, nullptr, WNOHANG);
+            }
+        }
+        pids.clear();
+    }
+
+    ~ManagedServices() { stop_all(); }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -140,6 +183,10 @@ int main(int argc, char** argv) {
 
     gtk_init(&argc, &argv);
     curl_global_init(CURL_GLOBAL_DEFAULT);
+
+    // Auto-start local ASR & Qwen3-1.7B polisher services if not already running
+    ManagedServices managed_services;
+    managed_services.ensure_running(cfg);
 
     std::mutex cfg_mtx;
     std::atomic<float> live_rms{0.0f};
