@@ -6,7 +6,8 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# Local model weights
+# External engine checkout & local model weights
+engine/
 models/
 *.safetensors
 *.bin
@@ -17,8 +18,10 @@ models/
 dist/
 packaging/deb_stage/
 app/typevoice
+server_cpp/typevoice-server
 *.o
 *.so
+*.so.*
 *.a
 *.deb
 *.changes
