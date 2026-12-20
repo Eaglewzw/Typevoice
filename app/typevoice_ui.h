@@ -166,6 +166,7 @@ private:
     guint menu_reg_id_ = 0;
     guint sni_name_id_ = 0;
     guint sni_watcher_id_ = 0;
+    uint32_t menu_revision_ = 1;
 };
 
 }  // namespace typevoice

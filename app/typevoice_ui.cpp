@@ -18,8 +18,8 @@ namespace typevoice {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kHudWidth = 276;
-constexpr int kHudHeight = 56;
+constexpr int kHudWidth = 292;
+constexpr int kHudHeight = 68;
 
 void cairo_rounded_rect(cairo_t* cr, double x, double y, double w, double h, double r) {
     double rad = std::min(r, std::min(w, h) * 0.5);
@@ -80,52 +80,77 @@ void draw_pango_text(cairo_t* cr,
 }
 
 gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
-    cairo_rounded_rect(cr, 0.5, 0.5, 25.0, 25.0, 6.0);
-    cairo_set_source_rgba(cr, 0.97, 0.98, 0.99, 1.0);
+    cairo_rounded_rect(cr, 0.5, 0.5, 25.0, 25.0, 6.5);
+    cairo_pattern_t* grad = cairo_pattern_create_linear(0.0, 0.5, 0.0, 25.5);
+    cairo_pattern_add_color_stop_rgba(grad, 0.0, 1.0, 1.0, 1.0, 1.0);
+    cairo_pattern_add_color_stop_rgba(grad, 1.0, 0.945, 0.957, 0.976, 1.0);
+    cairo_set_source(cr, grad);
     cairo_fill_preserve(cr);
-    cairo_set_source_rgba(cr, 0.88, 0.90, 0.93, 1.0);
+    cairo_pattern_destroy(grad);
+
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.11);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
-    cairo_set_source_rgba(cr, 0.145, 0.388, 0.922, 1.0);
+    cairo_rounded_rect(cr, 1.5, 1.5, 23.0, 23.0, 5.5);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.85);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+
+    cairo_pattern_t* bar_grad = cairo_pattern_create_linear(0.0, 6.0, 0.0, 20.0);
+    cairo_pattern_add_color_stop_rgba(bar_grad, 0.0, 0.231, 0.510, 0.965, 1.0);
+    cairo_pattern_add_color_stop_rgba(bar_grad, 1.0, 0.145, 0.388, 0.922, 1.0);
+    cairo_set_source(cr, bar_grad);
     const double h[3] = {7.0, 13.0, 7.0};
     for (int i = 0; i < 3; ++i) {
         double bx = 7.0 + i * 5.0;
         cairo_rounded_rect(cr, bx, 13.0 - h[i] * 0.5, 2.2, h[i], 1.1);
         cairo_fill(cr);
     }
+    cairo_pattern_destroy(bar_grad);
     return FALSE;
 }
 
-// Airy, bright, crisp editorial light CSS (inspired by modern macOS / Typeless Light)
+// Tactile elevation light CSS (macOS / Things 3 inspired alabaster canvas + ceramic white cards)
 const char* kEditorialLightCss = R"CSS(
 window.tv-window {
-    background-color: #FFFFFF;
-    color: #111827;
+    background-color: #F4F5F7;
+    background-image: linear-gradient(to bottom, #F7F8FA 0%, #F1F3F6 100%);
+    color: #0F172A;
     font-family: "Noto Sans CJK SC", "Inter", "Ubuntu", "Cantarell", sans-serif;
     font-size: 13px;
 }
 
+scrolledwindow,
+scrolledwindow viewport,
+stack {
+    background-color: transparent;
+}
+
 .tv-sidebar-wrap {
-    background-color: #FFFFFF;
-    padding: 12px 0px 12px 12px;
+    background-color: transparent;
+    padding: 0px;
 }
 
 .tv-sidebar {
-    background-color: #F6F7F9;
-    border-radius: 16px;
-    padding: 18px 14px;
+    background-color: #ECEFF3;
+    background-image: linear-gradient(to bottom, #F0F2F5 0%, #E9ECEF 100%);
+    border-radius: 0px;
+    border-right: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.65);
+    padding: 20px 14px 18px 14px;
 }
 
 .tv-brand-title {
     font-size: 17px;
     font-weight: 700;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-brand-tag {
-    background-color: #E8EAEE;
-    color: #4B5563;
+    background-color: rgba(15, 23, 42, 0.06);
+    color: #475569;
+    border: 1px solid rgba(15, 23, 42, 0.06);
     border-radius: 6px;
     padding: 2px 7px;
     font-size: 11px;
@@ -135,31 +160,40 @@ window.tv-window {
 button.tv-nav-btn {
     background-image: none;
     background-color: transparent;
-    border: none;
+    border: 1px solid transparent;
     border-radius: 10px;
     padding: 9px 12px;
-    color: #4B5563;
+    color: #475569;
     font-size: 13.5px;
     font-weight: 500;
     box-shadow: none;
+    transition: all 120ms ease;
 }
 
 button.tv-nav-btn:hover {
-    background-color: #ECEEF2;
-    color: #111827;
+    background-color: rgba(255, 255, 255, 0.55);
+    color: #0F172A;
 }
 
 button.tv-nav-btn.active {
-    background-color: #E5E7EB;
-    color: #111827;
+    background-color: #FFFFFF;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #FAFBFD 100%);
+    color: #0F172A;
     font-weight: 600;
+    border: 1px solid rgba(15, 23, 42, 0.07);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.06),
+                0 3px 8px rgba(15, 23, 42, 0.04);
 }
 
 .tv-sidebar-card {
     background-color: #FFFFFF;
-    border: 1px solid #ECEEF2;
+    border: 1px solid rgba(15, 23, 42, 0.07);
     border-radius: 14px;
     padding: 14px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05),
+                0 6px 18px rgba(15, 23, 42, 0.05);
 }
 
 .tv-dot-ok {
@@ -175,82 +209,116 @@ button.tv-nav-btn.active {
 .tv-status-title {
     font-size: 12.5px;
     font-weight: 600;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-status-sub {
     font-size: 11px;
-    color: #6B7280;
+    color: #64748B;
 }
 
 button.tv-btn-blue {
-    background-image: none;
     background-color: #2563EB;
+    background-image: linear-gradient(to bottom, #3B82F6 0%, #2563EB 100%);
     color: #FFFFFF;
-    border: none;
+    border: 1px solid rgba(29, 78, 216, 0.85);
     border-radius: 20px;
     padding: 8px 16px;
     font-size: 13px;
     font-weight: 600;
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30),
+                0 1px 2px rgba(37, 99, 235, 0.25),
+                0 4px 10px rgba(37, 99, 235, 0.18);
+    transition: all 120ms ease;
 }
 
 button.tv-btn-blue:hover {
     background-color: #1D4ED8;
+    background-image: linear-gradient(to bottom, #2563EB 0%, #1D4ED8 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26),
+                0 2px 4px rgba(29, 78, 216, 0.30),
+                0 6px 14px rgba(37, 99, 235, 0.22);
+}
+
+button.tv-btn-blue:active {
+    background-image: linear-gradient(to bottom, #1D4ED8 0%, #1E40AF 100%);
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.28);
 }
 
 button.tv-btn-recording {
-    background-image: none;
     background-color: #EF4444;
+    background-image: linear-gradient(to bottom, #F87171 0%, #EF4444 55%, #DC2626 100%);
     color: #FFFFFF;
-    border: none;
+    border: 1px solid rgba(185, 28, 28, 0.85);
     border-radius: 20px;
     padding: 8px 16px;
     font-size: 13px;
     font-weight: 600;
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30),
+                0 1px 2px rgba(220, 38, 38, 0.28),
+                0 4px 12px rgba(239, 68, 68, 0.24);
+    transition: all 120ms ease;
 }
 
 button.tv-btn-recording:hover {
-    background-color: #DC2626;
+    background-image: linear-gradient(to bottom, #EF4444 0%, #DC2626 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25),
+                0 2px 4px rgba(185, 28, 28, 0.32),
+                0 6px 14px rgba(239, 68, 68, 0.26);
+}
+
+button.tv-btn-recording:active {
+    background-image: linear-gradient(to bottom, #DC2626 0%, #B91C1C 100%);
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.28);
 }
 
 button.tv-btn-secondary {
-    background-image: none;
     background-color: #FFFFFF;
-    color: #374151;
-    border: 1px solid #E5E7EB;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #F8FAFC 100%);
+    color: #334155;
+    border: 1px solid rgba(15, 23, 42, 0.11);
     border-radius: 9px;
     padding: 6px 12px;
     font-size: 12.5px;
     font-weight: 500;
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05);
+    transition: all 120ms ease;
 }
 
 button.tv-btn-secondary:hover {
-    background-color: #F3F4F6;
-    color: #111827;
-    border-color: #D1D5DB;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #F1F5F9 100%);
+    color: #0F172A;
+    border-color: rgba(15, 23, 42, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 2px 4px rgba(15, 23, 42, 0.07);
+}
+
+button.tv-btn-secondary:active {
+    background-image: linear-gradient(to bottom, #F1F5F9 0%, #E2E8F0 100%);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.10);
 }
 
 /* Home editorial hero */
 .tv-hero-headline {
     font-size: 26px;
     font-weight: 700;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-card-white {
     background-color: #FFFFFF;
-    border: 1px solid #EAECEF;
+    border: 1px solid rgba(15, 23, 42, 0.07);
     border-radius: 16px;
     padding: 4px 18px;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05),
+                0 6px 18px rgba(15, 23, 42, 0.05);
 }
 
 .tv-shortcut-row {
     padding: 11px 0px;
-    border-bottom: 1px solid #F1F3F5;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.06);
 }
 
 .tv-shortcut-row-last {
@@ -261,108 +329,127 @@ button.tv-btn-secondary:hover {
 .tv-shortcut-title {
     font-size: 14px;
     font-weight: 600;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-shortcut-desc {
     font-size: 12px;
-    color: #6B7280;
+    color: #64748B;
 }
 
 .tv-keycap {
-    background-color: #FFFFFF;
-    color: #111827;
-    border: 1px solid #CBD5E1;
-    border-bottom-width: 2px;
+    background-color: #F8FAFC;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #F3F5F8 100%);
+    color: #1E293B;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-bottom: 2px solid rgba(15, 23, 42, 0.22);
     border-radius: 8px;
     padding: 4px 12px;
     font-size: 12.5px;
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .tv-keycap-accent {
     background-color: #EFF6FF;
-    color: #1E40AF;
-    border: 1px solid #BFDBFE;
-    border-bottom-width: 2px;
+    background-image: linear-gradient(to bottom, #F5F9FF 0%, #E6F0FE 100%);
+    color: #1D4ED8;
+    border: 1px solid rgba(37, 99, 235, 0.24);
+    border-bottom: 2px solid rgba(37, 99, 235, 0.36);
     border-radius: 8px;
     padding: 4px 12px;
     font-size: 12.5px;
     font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92),
+                0 1px 2px rgba(37, 99, 235, 0.12);
 }
 
 .tv-right-card {
-    background-color: #F6F7F9;
+    background-color: #FFFFFF;
+    border: 1px solid rgba(15, 23, 42, 0.07);
     border-radius: 14px;
     padding: 13px 15px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05),
+                0 6px 18px rgba(15, 23, 42, 0.05);
 }
 
 .tv-stat-val {
     font-size: 15px;
     font-weight: 700;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-stat-lbl {
     font-size: 12px;
-    color: #6B7280;
+    color: #64748B;
 }
 
 .tv-section-heading {
     font-size: 14px;
     font-weight: 600;
-    color: #374151;
+    color: #334155;
 }
 
 .tv-version-footer {
     font-size: 11px;
-    color: #9CA3AF;
+    color: #94A3B8;
 }
 
 /* History & Settings */
 .tv-page-title {
     font-size: 20px;
     font-weight: 700;
-    color: #111827;
+    color: #0F172A;
 }
 
 entry.tv-search {
     background-image: none;
-    background-color: #F6F7F9;
-    color: #111827;
-    border: 1px solid #E5E7EB;
+    background-color: rgba(15, 23, 42, 0.045);
+    color: #0F172A;
+    border: 1px solid rgba(15, 23, 42, 0.08);
     border-radius: 10px;
     padding: 7px 12px;
     min-height: 20px;
-    box-shadow: none;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+    transition: all 140ms ease;
 }
 
 entry.tv-search:focus {
     background-color: #FFFFFF;
-    border-color: #2563EB;
+    border-color: rgba(37, 99, 235, 0.65);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14),
+                0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .tv-hist-row {
-    background-color: #F9FAFB;
-    border: 1px solid #ECEEF2;
+    background-color: #FFFFFF;
+    border: 1px solid rgba(15, 23, 42, 0.07);
     border-radius: 12px;
     padding: 10px 14px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.04),
+                0 4px 12px rgba(15, 23, 42, 0.03);
+    transition: all 120ms ease;
 }
 
 .tv-hist-row:hover {
-    background-color: #F3F4F6;
-    border-color: #DFE3EA;
+    background-color: #FFFFFF;
+    border-color: rgba(15, 23, 42, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98),
+                0 2px 4px rgba(15, 23, 42, 0.06),
+                0 8px 20px rgba(15, 23, 42, 0.06);
 }
 
 .tv-hist-text {
     font-size: 13.5px;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-hist-meta {
     font-size: 11px;
-    color: #9CA3AF;
+    color: #94A3B8;
 }
 
 button.tv-link-btn {
@@ -370,13 +457,13 @@ button.tv-link-btn {
     background-color: transparent;
     border: none;
     padding: 2px 6px;
-    color: #6B7280;
+    color: #64748B;
     font-size: 12px;
     box-shadow: none;
 }
 
 button.tv-link-btn:hover {
-    color: #111827;
+    color: #0F172A;
 }
 
 button.tv-link-danger:hover {
@@ -385,19 +472,22 @@ button.tv-link-danger:hover {
 
 .tv-empty-label {
     font-size: 13px;
-    color: #9CA3AF;
+    color: #94A3B8;
 }
 
 .tv-settings-group {
-    background-color: #F9FAFB;
-    border: 1px solid #ECEEF2;
+    background-color: #FFFFFF;
+    border: 1px solid rgba(15, 23, 42, 0.07);
     border-radius: 14px;
     padding: 4px 18px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05),
+                0 6px 18px rgba(15, 23, 42, 0.05);
 }
 
 .tv-setting-row {
     padding: 11px 0px;
-    border-bottom: 1px solid #ECEEF2;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.06);
 }
 
 .tv-setting-row-last {
@@ -408,42 +498,43 @@ button.tv-link-danger:hover {
 .tv-setting-label {
     font-size: 13.5px;
     font-weight: 500;
-    color: #111827;
+    color: #0F172A;
 }
 
 .tv-setting-desc {
     font-size: 11.5px;
-    color: #6B7280;
+    color: #64748B;
 }
 
 combobox button.combo {
-    background-image: none;
     background-color: #FFFFFF;
-    color: #111827;
-    border: 1px solid #D1D5DB;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #F8FAFC 100%);
+    color: #0F172A;
+    border: 1px solid rgba(15, 23, 42, 0.13);
     border-radius: 8px;
     padding: 5px 10px;
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+                0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 combobox button.combo:hover {
-    background-color: #F9FAFB;
-    border-color: #9CA3AF;
+    background-image: linear-gradient(to bottom, #FFFFFF 0%, #F1F5F9 100%);
+    border-color: rgba(15, 23, 42, 0.20);
 }
 
 checkbutton.tv-check {
-    color: #374151;
+    color: #334155;
     font-size: 13px;
 }
 
 scrollbar slider {
-    background-color: #D1D5DB;
+    background-color: rgba(15, 23, 42, 0.18);
     border-radius: 4px;
     min-width: 5px;
 }
 
 scrollbar slider:hover {
-    background-color: #9CA3AF;
+    background-color: rgba(15, 23, 42, 0.32);
 }
 )CSS";
 
@@ -540,10 +631,64 @@ GVariant* make_menu_item(int id, const char* label, bool enabled = true, bool is
     return g_variant_new_variant(g_variant_new("(ia{sv}av)", id, &props, &empty_children));
 }
 
-GVariant* build_dbusmenu_layout() {
+GVariant* make_radio_menu_item(int id, const std::string& label, bool checked) {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(label.c_str()));
+    g_variant_builder_add(&props, "{sv}", "enabled", g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&props, "{sv}", "visible", g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&props, "{sv}", "toggle-type", g_variant_new_string("radio"));
+    g_variant_builder_add(&props, "{sv}", "toggle-state", g_variant_new_int32(checked ? 1 : 0));
+    GVariantBuilder empty_children;
+    g_variant_builder_init(&empty_children, G_VARIANT_TYPE("av"));
+    return g_variant_new_variant(g_variant_new("(ia{sv}av)", id, &props, &empty_children));
+}
+
+GVariant* build_dbusmenu_layout(int parent_id,
+                                const std::vector<AudioDeviceInfo>& devices,
+                                const std::string& cur_backend,
+                                const std::string& cur_device,
+                                uint32_t revision) {
+    auto build_mic_children = [&]() -> GVariantBuilder {
+        GVariantBuilder mic_children;
+        g_variant_builder_init(&mic_children, G_VARIANT_TYPE("av"));
+        if (devices.empty()) {
+            g_variant_builder_add_value(&mic_children, make_menu_item(100, "未检测到录音设备", false));
+        } else {
+            for (size_t i = 0; i < devices.size(); ++i) {
+                bool active = (devices[i].backend == cur_backend && devices[i].id == cur_device);
+                g_variant_builder_add_value(
+                    &mic_children,
+                    make_radio_menu_item(100 + static_cast<int>(i), devices[i].label, active));
+            }
+        }
+        return mic_children;
+    };
+
+    if (parent_id == 6) {
+        GVariantBuilder mic_props;
+        g_variant_builder_init(&mic_props, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&mic_props, "{sv}", "label", g_variant_new_string("选择麦克风"));
+        g_variant_builder_add(&mic_props, "{sv}", "enabled", g_variant_new_boolean(TRUE));
+        g_variant_builder_add(&mic_props, "{sv}", "visible", g_variant_new_boolean(TRUE));
+        g_variant_builder_add(&mic_props, "{sv}", "children-display", g_variant_new_string("submenu"));
+        GVariantBuilder mic_children = build_mic_children();
+        return g_variant_new("(u(ia{sv}av))", revision, 6, &mic_props, &mic_children);
+    }
+
     GVariantBuilder root_props;
     g_variant_builder_init(&root_props, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&root_props, "{sv}", "children-display", g_variant_new_string("submenu"));
+
+    // Build "选择麦克风 >" submenu node (id=6)
+    GVariantBuilder mic_props;
+    g_variant_builder_init(&mic_props, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&mic_props, "{sv}", "label", g_variant_new_string("选择麦克风"));
+    g_variant_builder_add(&mic_props, "{sv}", "enabled", g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&mic_props, "{sv}", "visible", g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&mic_props, "{sv}", "children-display", g_variant_new_string("submenu"));
+    GVariantBuilder mic_children = build_mic_children();
+    GVariant* mic_submenu = g_variant_new_variant(g_variant_new("(ia{sv}av)", 6, &mic_props, &mic_children));
 
     GVariantBuilder children;
     g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
@@ -552,11 +697,12 @@ GVariant* build_dbusmenu_layout() {
     g_variant_builder_add_value(&children, make_menu_item(3, "开始 / 停止录音"));
     g_variant_builder_add_value(&children, make_menu_item(4, "", true, true));
     g_variant_builder_add_value(&children, make_menu_item(5, "偏好设置..."));
+    g_variant_builder_add_value(&children, mic_submenu);
     g_variant_builder_add_value(&children, make_menu_item(7, "", true, true));
     g_variant_builder_add_value(&children, make_menu_item(8, "版本 1.0.0", false));
     g_variant_builder_add_value(&children, make_menu_item(9, "退出 Typevoice"));
 
-    return g_variant_new("(u(ia{sv}av))", 1u, 0, &root_props, &children);
+    return g_variant_new("(u(ia{sv}av))", revision, 0, &root_props, &children);
 }
 
 }  // namespace
@@ -709,23 +855,48 @@ gboolean HudOverlay::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data) {
 }
 
 void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
+    (void)h;
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     cairo_set_source_rgba(cr, 0, 0, 0, 0);
     cairo_paint(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
-    const double px = 8.0, py = 6.0;
-    const double pw = w - px * 2.0, ph = h - py * 2.0;
+    const double px = 16.0, py = 10.0;
+    const double pw = w - 32.0, ph = 42.0;
     const double cy = py + ph * 0.5;
+    const double r = ph * 0.5;
 
-    cairo_rounded_rect(cr, px, py + 2.0, pw, ph, ph * 0.5);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.12);
+    // 3-layer realistic contact + ambient shadow
+    cairo_rounded_rect(cr, px - 3.0, py + 7.0, pw + 6.0, ph + 2.0, r + 3.0);
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.05);
     cairo_fill(cr);
 
-    cairo_rounded_rect(cr, px, py, pw, ph, ph * 0.5);
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.97);
-    cairo_fill_preserve(cr);
-    cairo_set_source_rgba(cr, 0.85, 0.87, 0.90, 1.0);
+    cairo_rounded_rect(cr, px - 1.5, py + 4.0, pw + 3.0, ph + 1.0, r + 1.5);
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.08);
+    cairo_fill(cr);
+
+    cairo_rounded_rect(cr, px, py + 1.5, pw, ph, r);
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.11);
+    cairo_fill(cr);
+
+    // Ceramic-white vertical gradient body (#FFFFFF -> #F4F6FA)
+    cairo_rounded_rect(cr, px, py, pw, ph, r);
+    cairo_pattern_t* body_grad = cairo_pattern_create_linear(0.0, py, 0.0, py + ph);
+    cairo_pattern_add_color_stop_rgba(body_grad, 0.0, 1.0, 1.0, 1.0, 0.99);
+    cairo_pattern_add_color_stop_rgba(body_grad, 1.0, 0.957, 0.965, 0.980, 0.99);
+    cairo_set_source(cr, body_grad);
+    cairo_fill(cr);
+    cairo_pattern_destroy(body_grad);
+
+    // 1px inner specular rim highlight
+    cairo_rounded_rect(cr, px + 1.0, py + 1.0, pw - 2.0, ph - 2.0, r - 1.0);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.90);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+
+    // Subtle translucent outer hairline
+    cairo_rounded_rect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, r - 0.5);
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.12);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
@@ -742,6 +913,10 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     const double icon_x = px + 22.0;
 
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
+        cairo_arc(cr, icon_x, cy, 8.0, 0, 2 * kPi);
+        cairo_set_source_rgba(cr, 0.94, 0.27, 0.27, 0.20);
+        cairo_fill(cr);
+
         cairo_arc(cr, icon_x, cy, 4.5, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.94, 0.27, 0.27, 1.0);
         cairo_fill(cr);
@@ -1017,7 +1192,7 @@ GtkWidget* MainWindow::build_home_page() {
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
 
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 22);
     gtk_widget_set_hexpand(page, TRUE);
     gtk_widget_set_halign(page, GTK_ALIGN_FILL);
     gtk_container_add(GTK_CONTAINER(scroll), page);
@@ -1189,7 +1364,7 @@ GtkWidget* MainWindow::build_home_page() {
 
 GtkWidget* MainWindow::build_history_page() {
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 22);
     gtk_widget_set_hexpand(page, TRUE);
     gtk_widget_set_halign(page, GTK_ALIGN_FILL);
 
@@ -1274,7 +1449,7 @@ GtkWidget* MainWindow::build_settings_page() {
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
 
     GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_container_set_border_width(GTK_CONTAINER(page), 20);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 22);
     gtk_container_add(GTK_CONTAINER(scroll), page);
 
     GtkWidget* title = gtk_label_new("偏好设置");
@@ -1852,13 +2027,30 @@ void MainWindow::init_status_notifier() {
                 const gchar* method_name, GVariant* params, GDBusMethodInvocation* inv, gpointer data) {
                 auto* self = static_cast<MainWindow*>(data);
                 if (std::strcmp(method_name, "GetLayout") == 0) {
-                    g_dbus_method_invocation_return_value(inv, build_dbusmenu_layout());
+                    gint32 parent_id = 0;
+                    g_variant_get(params, "(ii@as)", &parent_id, nullptr, nullptr);
+                    std::string cur_b, cur_d;
+                    {
+                        std::lock_guard<std::mutex> lk(*self->cfg_mtx_);
+                        cur_b = self->cfg_->backend;
+                        cur_d = self->cfg_->device;
+                    }
+                    g_dbus_method_invocation_return_value(
+                        inv, build_dbusmenu_layout(parent_id, self->devices_, cur_b, cur_d, self->menu_revision_));
                 } else if (std::strcmp(method_name, "GetGroupProperties") == 0) {
                     GVariantBuilder empty;
                     g_variant_builder_init(&empty, G_VARIANT_TYPE("a(ia{sv})"));
                     g_dbus_method_invocation_return_value(inv, g_variant_new("(a(ia{sv}))", &empty));
                 } else if (std::strcmp(method_name, "AboutToShow") == 0) {
-                    g_dbus_method_invocation_return_value(inv, g_variant_new("(b)", FALSE));
+                    gint32 id = 0;
+                    g_variant_get(params, "(i)", &id);
+                    if (id == 0 || id == 6) {
+                        self->populate_audio_devices();
+                        ++self->menu_revision_;
+                        g_dbus_method_invocation_return_value(inv, g_variant_new("(b)", TRUE));
+                    } else {
+                        g_dbus_method_invocation_return_value(inv, g_variant_new("(b)", FALSE));
+                    }
                 } else if (std::strcmp(method_name, "Event") == 0) {
                     gint32 id = 0;
                     const gchar* ev = nullptr;
@@ -1875,6 +2067,25 @@ void MainWindow::init_status_notifier() {
                         } else if (id == 5) {
                             self->select_page("settings");
                             self->present();
+                        } else if (id >= 100) {
+                            size_t idx = static_cast<size_t>(id - 100);
+                            if (idx < self->devices_.size()) {
+                                {
+                                    std::lock_guard<std::mutex> lk(*self->cfg_mtx_);
+                                    self->cfg_->backend = self->devices_[idx].backend;
+                                    self->cfg_->device = self->devices_[idx].id;
+                                    save_config_file(*self->cfg_);
+                                }
+                                self->populate_audio_devices();
+                                self->refresh_home_dynamic();
+                                ++self->menu_revision_;
+                                if (self->dbus_conn_) {
+                                    g_dbus_connection_emit_signal(
+                                        self->dbus_conn_, nullptr, "/MenuBar",
+                                        "com.canonical.dbusmenu", "LayoutUpdated",
+                                        g_variant_new("(ui)", self->menu_revision_, 0), nullptr);
+                                }
+                            }
                         } else if (id == 9) {
                             gtk_main_quit();
                         }

@@ -701,39 +701,47 @@ bool AudioRecorder::start(const Config& cfg, std::atomic<float>* live_rms) {
 
 void play_sound_cue(SoundCue cue) {
     std::thread([cue]() {
-        constexpr int sr = 24000;
-        std::vector<int16_t> samples;
+        constexpr int sr = 44100;
+        const int total_ms = (cue == SoundCue::Cancel) ? 110 : 210;
+        std::vector<double> mix(static_cast<size_t>(sr * total_ms / 1000), 0.0);
 
-        auto append_tone = [&](double freq_hz, int dur_ms, double gain) {
+        // Glassy smartphone-style exponential-decay marimba/drop chime
+        auto add_pluck = [&](double freq_hz, int start_ms, int dur_ms, double gain, double decay_rate) {
+            int offset = sr * start_ms / 1000;
             int n = sr * dur_ms / 1000;
-            int attack = sr * 8 / 1000;
-            int release = sr * 22 / 1000;
+            int attack = sr * 4 / 1000;
             for (int i = 0; i < n; ++i) {
-                double env = 1.0;
-                if (i < attack) {
-                    env = static_cast<double>(i) / static_cast<double>(attack);
-                } else if (i > n - release) {
-                    env = static_cast<double>(n - i) / static_cast<double>(release);
-                }
+                size_t idx = static_cast<size_t>(offset + i);
+                if (idx >= mix.size()) break;
                 double t = static_cast<double>(i) / static_cast<double>(sr);
-                double wave = 0.85 * std::sin(2.0 * 3.14159265358979323846 * freq_hz * t)
-                            + 0.15 * std::sin(4.0 * 3.14159265358979323846 * freq_hz * t);
-                double val = wave * env * gain * 32767.0;
-                samples.push_back(static_cast<int16_t>(std::max(-32767.0, std::min(32767.0, val))));
+                double env = std::exp(-t * decay_rate);
+                if (i < attack) {
+                    env *= static_cast<double>(i) / static_cast<double>(attack);
+                }
+                double w = 0.78 * std::sin(2.0 * 3.14159265358979323846 * freq_hz * t)
+                         + 0.16 * std::sin(4.0 * 3.14159265358979323846 * freq_hz * t) * std::exp(-t * 18.0)
+                         + 0.06 * std::sin(6.0 * 3.14159265358979323846 * freq_hz * t) * std::exp(-t * 30.0);
+                mix[idx] += w * env * gain;
             }
         };
 
         if (cue == SoundCue::Start) {
-            // Gentle rising chime (D5 -> A5)
-            append_tone(587.33, 55, 0.22);
-            append_tone(880.00, 75, 0.25);
+            // Crisp iOS/phone-like rising glassy two-note chime (A5 -> E6)
+            add_pluck(880.00, 0, 140, 0.24, 24.0);
+            add_pluck(1318.51, 48, 160, 0.22, 20.0);
         } else if (cue == SoundCue::Stop) {
-            // Soft falling confirmation chime (G5 -> C5)
-            append_tone(783.99, 55, 0.22);
-            append_tone(523.25, 80, 0.22);
+            // Soft settling phone-like confirmation drop (C6 -> G5)
+            add_pluck(1046.50, 0, 120, 0.20, 26.0);
+            add_pluck(783.99, 45, 160, 0.22, 22.0);
         } else {
-            // Muted low cancel tone (E4)
-            append_tone(329.63, 70, 0.18);
+            // Short muted tap (E5)
+            add_pluck(659.25, 0, 100, 0.18, 34.0);
+        }
+
+        std::vector<int16_t> samples(mix.size());
+        for (size_t i = 0; i < mix.size(); ++i) {
+            double v = std::max(-0.95, std::min(0.95, mix[i])) * 32767.0;
+            samples[i] = static_cast<int16_t>(v);
         }
 
         pa_sample_spec ss{};
