@@ -55,28 +55,98 @@ std::string to_lower_ascii(const std::string& s) {
     return out;
 }
 
-void draw_pango_text(cairo_t* cr,
-                     const std::string& text,
-                     const char* font_desc_str,
-                     double x,
-                     double y,
-                     double r,
-                     double g,
-                     double b,
-                     double a) {
-    PangoLayout* layout = pango_cairo_create_layout(cr);
-    PangoFontDescription* desc = pango_font_description_from_string(font_desc_str);
-    pango_layout_set_font_description(layout, desc);
-    pango_layout_set_text(layout, text.c_str(), -1);
+std::vector<std::string> split_utf8_chars(const std::string& s) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len = 1;
+        if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        if (i + len > s.size()) len = s.size() - i;
+        out.push_back(s.substr(i, len));
+        i += len;
+    }
+    return out;
+}
 
-    int tw = 0, th = 0;
-    pango_layout_get_pixel_size(layout, &tw, &th);
-    cairo_set_source_rgba(cr, r, g, b, a);
-    cairo_move_to(cr, x, y - th * 0.5);
-    pango_cairo_show_layout(cr, layout);
+bool is_ascii_word_ch(const std::string& ch) {
+    if (ch.size() != 1) return false;
+    unsigned char c = static_cast<unsigned char>(ch[0]);
+    return std::isalnum(c) || c == '+' || c == '#' || c == '-' || c == '_';
+}
 
-    pango_font_description_free(desc);
-    g_object_unref(layout);
+bool is_cjk_ch(const std::string& ch) {
+    if (ch.size() != 3) return false;
+    unsigned char b0 = static_cast<unsigned char>(ch[0]);
+    unsigned char b1 = static_cast<unsigned char>(ch[1]);
+    unsigned char b2 = static_cast<unsigned char>(ch[2]);
+    uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+    return (cp >= 0x4E00 && cp <= 0x9FFF);
+}
+
+// Extract minimal clean (wrong, right) word/phrase pair from a user's inline edit
+bool extract_word_correction(const std::string& old_text,
+                             const std::string& new_text,
+                             std::string& out_wrong,
+                             std::string& out_right) {
+    if (old_text == new_text) return false;
+    auto a = split_utf8_chars(old_text);
+    auto b = split_utf8_chars(new_text);
+
+    size_t p = 0;
+    while (p < a.size() && p < b.size() && a[p] == b[p]) ++p;
+
+    size_t s = 0;
+    while (s < (a.size() - p) && s < (b.size() - p) &&
+           a[a.size() - 1 - s] == b[b.size() - 1 - s]) {
+        ++s;
+    }
+
+    size_t a_end = a.size() - s;
+    size_t b_end = b.size() - s;
+
+    // Expand across ASCII word boundaries (e.g. "Tableless" -> "Typeless", not "ab" -> "yp")
+    while (p > 0 && is_ascii_word_ch(a[p - 1]) &&
+           ((p < a_end && is_ascii_word_ch(a[p])) || (p < b_end && is_ascii_word_ch(b[p])))) {
+        --p;
+    }
+    while (a_end < a.size() && b_end < b.size() && is_ascii_word_ch(a[a_end]) &&
+           ((a_end > p && is_ascii_word_ch(a[a_end - 1])) || (b_end > p && is_ascii_word_ch(b[b_end - 1])))) {
+        ++a_end;
+        ++b_end;
+    }
+
+    // For a single CJK char diff (e.g. "东"->"冬" in "找东哥"), include 1 adjacent CJK char
+    // so the rule becomes "东哥=>冬哥" and never over-replaces unrelated words like "东西".
+    if ((a_end - p) == 1 && (b_end - p) == 1 && is_cjk_ch(a[p]) && is_cjk_ch(b[p])) {
+        if (a_end < a.size() && b_end < b.size() && is_cjk_ch(a[a_end])) {
+            ++a_end;
+            ++b_end;
+        } else if (p > 0 && is_cjk_ch(a[p - 1])) {
+            --p;
+        }
+    }
+
+    auto join_span = [](const std::vector<std::string>& v, size_t lo, size_t hi) {
+        std::string res;
+        for (size_t i = lo; i < hi; ++i) res += v[i];
+        size_t t0 = res.find_first_not_of(" \t\r\n");
+        if (t0 == std::string::npos) return std::string();
+        size_t t1 = res.find_last_not_of(" \t\r\n");
+        return res.substr(t0, t1 - t0 + 1);
+    };
+
+    out_wrong = join_span(a, p, a_end);
+    out_right = join_span(b, p, b_end);
+    if (out_wrong.empty() || out_right.empty() || out_wrong == out_right) return false;
+
+    // Avoid polluting dictionary if user rewrote a whole long sentence
+    if (split_utf8_chars(out_wrong).size() > 16 || split_utf8_chars(out_right).size() > 16) {
+        return false;
+    }
+    return true;
 }
 
 gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
@@ -2304,7 +2374,125 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
                           copy_ctx, free_pair, static_cast<GConnectFlags>(0));
 
     gtk_box_pack_start(GTK_BOX(bottom), meta_lbl, TRUE, TRUE, 0);
+
+    GtkWidget* edit_box = nullptr;
     if (!compact) {
+        edit_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_hexpand(edit_box, TRUE);
+        gtk_widget_set_no_show_all(edit_box, TRUE);
+
+        GtkWidget* edit_entry = gtk_entry_new();
+        gtk_entry_set_text(GTK_ENTRY(edit_entry), entry.text.c_str());
+        gtk_widget_set_hexpand(edit_entry, TRUE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(edit_entry), "tv-search");
+
+        GtkWidget* save_btn = gtk_button_new_with_label("记住");
+        gtk_style_context_add_class(gtk_widget_get_style_context(save_btn), "tv-btn-blue");
+
+        GtkWidget* cancel_btn = gtk_button_new_with_label("取消");
+        gtk_style_context_add_class(gtk_widget_get_style_context(cancel_btn), "tv-btn-secondary");
+
+        gtk_box_pack_start(GTK_BOX(edit_box), edit_entry, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(edit_box), save_btn, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(edit_box), cancel_btn, FALSE, FALSE, 0);
+
+        GtkWidget* fix_btn = gtk_button_new_with_label("纠错");
+        gtk_style_context_add_class(gtk_widget_get_style_context(fix_btn), "tv-link-btn");
+
+        struct FixCtx {
+            MainWindow* win;
+            std::string entry_id;
+            std::string orig_text;
+            GtkWidget* text_lbl;
+            GtkWidget* edit_box;
+            GtkWidget* edit_entry;
+            GtkWidget* fix_btn;
+        };
+        auto* fctx = new FixCtx{this, entry.id, entry.text, text_lbl, edit_box, edit_entry, fix_btn};
+        g_object_set_data_full(G_OBJECT(row), "tv-fix-ctx", fctx, +[](gpointer p) {
+            delete static_cast<FixCtx*>(p);
+        });
+
+        auto open_edit = +[](GtkButton*, gpointer d) {
+            auto* c = static_cast<FixCtx*>(d);
+            gtk_entry_set_text(GTK_ENTRY(c->edit_entry), c->orig_text.c_str());
+            gtk_widget_hide(c->text_lbl);
+            gtk_widget_set_no_show_all(c->edit_box, FALSE);
+            gtk_widget_show_all(c->edit_box);
+            gtk_widget_grab_focus(c->edit_entry);
+        };
+        auto close_edit = +[](GtkButton*, gpointer d) {
+            auto* c = static_cast<FixCtx*>(d);
+            gtk_widget_hide(c->edit_box);
+            gtk_widget_set_no_show_all(c->edit_box, TRUE);
+            gtk_widget_show(c->text_lbl);
+        };
+        auto commit_edit = +[](GtkWidget*, gpointer d) {
+            auto* c = static_cast<FixCtx*>(d);
+            std::string updated = gtk_entry_get_text(GTK_ENTRY(c->edit_entry));
+            size_t a = updated.find_first_not_of(" \t\r\n");
+            if (a == std::string::npos) return;
+            size_t b = updated.find_last_not_of(" \t\r\n");
+            updated = updated.substr(a, b - a + 1);
+
+            std::string old_txt = c->orig_text;
+            c->orig_text = updated;
+            gtk_label_set_text(GTK_LABEL(c->text_lbl), updated.c_str());
+            gtk_widget_hide(c->edit_box);
+            gtk_widget_set_no_show_all(c->edit_box, TRUE);
+            gtk_widget_show(c->text_lbl);
+
+            // Update history entry & persist
+            for (auto& h : c->win->history_) {
+                if (h.id == c->entry_id) {
+                    h.text = updated;
+                    break;
+                }
+            }
+            save_history_file(c->win->history_);
+            c->win->refresh_home_dynamic();
+
+            // Auto-extract word correction and add to Dictionary
+            std::string wrong, right;
+            if (extract_word_correction(old_txt, updated, wrong, right)) {
+                std::string rule = wrong + "=>" + right;
+                auto words = parse_dict_tokens(c->win->persona_cache_.keywords);
+                bool exists = false;
+                for (const auto& w : words) {
+                    if (w == rule) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    words.push_back(rule);
+                    c->win->save_dictionary_words(words);
+                }
+                std::string tip = "已记住: " + wrong + " → " + right;
+                gtk_button_set_label(GTK_BUTTON(c->fix_btn), tip.c_str());
+                g_timeout_add(2600, +[](gpointer btn) -> gboolean {
+                    if (GTK_IS_BUTTON(btn)) gtk_button_set_label(GTK_BUTTON(btn), "纠错");
+                    return G_SOURCE_REMOVE;
+                }, c->fix_btn);
+            }
+        };
+
+        g_signal_connect(G_OBJECT(fix_btn), "clicked", G_CALLBACK(open_edit), fctx);
+        g_signal_connect(G_OBJECT(cancel_btn), "clicked", G_CALLBACK(close_edit), fctx);
+        g_signal_connect(G_OBJECT(save_btn), "clicked", G_CALLBACK(commit_edit), fctx);
+        g_signal_connect(G_OBJECT(edit_entry), "activate", G_CALLBACK(commit_edit), fctx);
+        g_signal_connect(G_OBJECT(edit_entry), "key-press-event",
+                         G_CALLBACK(+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
+                             if (ev->keyval == GDK_KEY_Escape) {
+                                 auto* c = static_cast<FixCtx*>(d);
+                                 gtk_widget_hide(c->edit_box);
+                                 gtk_widget_set_no_show_all(c->edit_box, TRUE);
+                                 gtk_widget_show(c->text_lbl);
+                                 return TRUE;
+                             }
+                             return FALSE;
+                         }), fctx);
+
         GtkWidget* del_btn = gtk_button_new_with_label("删除");
         gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-btn");
         gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-danger");
@@ -2323,10 +2511,14 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
         g_signal_connect_data(G_OBJECT(del_btn), "clicked", G_CALLBACK(del_cb),
                               del_ctx, free_pair, static_cast<GConnectFlags>(0));
         gtk_box_pack_end(GTK_BOX(bottom), del_btn, FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(bottom), fix_btn, FALSE, FALSE, 0);
     }
     gtk_box_pack_end(GTK_BOX(bottom), copy_btn, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(row), text_lbl, FALSE, TRUE, 0);
+    if (edit_box) {
+        gtk_box_pack_start(GTK_BOX(row), edit_box, FALSE, TRUE, 0);
+    }
     gtk_box_pack_start(GTK_BOX(row), bottom, FALSE, TRUE, 0);
     return row;
 }

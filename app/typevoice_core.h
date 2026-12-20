@@ -14,7 +14,7 @@ constexpr int kSampleRate = 16000;
 constexpr int kFrameMs = 30;
 constexpr int kFrameSamples = kSampleRate * kFrameMs / 1000;  // 480 samples
 constexpr int kMinRecordMs = 200;
-constexpr int kMaxRecordSec = 60;
+constexpr int kMaxRecordSec = 180;
 constexpr int kDoubleTapMs = 360;
 
 enum class UiState {
