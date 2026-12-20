@@ -2415,11 +2415,38 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
 
         auto open_edit = +[](GtkButton*, gpointer d) {
             auto* c = static_cast<FixCtx*>(d);
+            GtkWidget* sw = gtk_widget_get_ancestor(c->edit_box, GTK_TYPE_SCROLLED_WINDOW);
+            double saved_y = 0.0;
+            if (sw) {
+                GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+                if (vadj) saved_y = gtk_adjustment_get_value(vadj);
+            }
+
             gtk_entry_set_text(GTK_ENTRY(c->edit_entry), c->orig_text.c_str());
             gtk_widget_hide(c->text_lbl);
             gtk_widget_set_no_show_all(c->edit_box, FALSE);
             gtk_widget_show_all(c->edit_box);
-            gtk_widget_grab_focus(c->edit_entry);
+
+            // Defer focus until after GTK allocates edit_entry's real position so
+            // GtkScrolledWindow's focus-vadjustment does not jump back to y=0.
+            struct FocusPin {
+                GtkWidget* entry;
+                GtkWidget* sw;
+                double y;
+            };
+            auto* pin = new FocusPin{c->edit_entry, sw, saved_y};
+            g_idle_add(+[](gpointer ptr) -> gboolean {
+                std::unique_ptr<FocusPin> p(static_cast<FocusPin*>(ptr));
+                if (GTK_IS_WIDGET(p->entry) && gtk_widget_get_visible(p->entry)) {
+                    gtk_widget_grab_focus(p->entry);
+                    gtk_editable_set_position(GTK_EDITABLE(p->entry), -1);
+                }
+                if (p->sw && GTK_IS_SCROLLED_WINDOW(p->sw)) {
+                    GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p->sw));
+                    if (vadj) gtk_adjustment_set_value(vadj, p->y);
+                }
+                return G_SOURCE_REMOVE;
+            }, pin);
         };
         auto close_edit = +[](GtkButton*, gpointer d) {
             auto* c = static_cast<FixCtx*>(d);
