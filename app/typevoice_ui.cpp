@@ -18,8 +18,8 @@ namespace typevoice {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kHudWidth = 286;
-constexpr int kHudHeight = 58;
+constexpr int kHudWidth = 176;
+constexpr int kHudHeight = 46;
 
 void cairo_rounded_rect(cairo_t* cr, double x, double y, double w, double h, double r) {
     double rad = std::min(r, std::min(w, h) * 0.5);
@@ -946,17 +946,17 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
     cairo_push_group(cr);
     cairo_translate(cr, 0.0, (1.0 - a) * 4.0);
 
-    const double px = 14.0, py = 8.0;
-    const double pw = w - 28.0, ph = 38.0;
+    const double px = 12.0, py = 7.0;
+    const double pw = w - 24.0, ph = 30.0;
     const double cy = py + ph * 0.5;
     const double r = ph * 0.5;
 
     // Subtle 2-layer ambient + contact shadow
-    cairo_rounded_rect(cr, px - 1.5, py + 4.0, pw + 3.0, ph + 1.0, r + 1.5);
+    cairo_rounded_rect(cr, px - 1.0, py + 3.0, pw + 2.0, ph + 1.0, r + 1.0);
     cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.06);
     cairo_fill(cr);
 
-    cairo_rounded_rect(cr, px, py + 1.5, pw, ph, r);
+    cairo_rounded_rect(cr, px, py + 1.2, pw, ph, r);
     cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.09);
     cairo_fill(cr);
 
@@ -981,31 +981,29 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
         rec_start = record_start_;
     }
 
-    const double icon_x = px + 20.0;
+    const double icon_x = px + 16.0;
 
     if (st == UiState::RecordingPTT || st == UiState::RecordingHandsFree) {
-        cairo_arc(cr, icon_x, cy, 7.0, 0, 2 * kPi);
+        cairo_arc(cr, icon_x, cy, 5.8, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.863, 0.149, 0.149, 0.16);
         cairo_fill(cr);
 
-        cairo_arc(cr, icon_x, cy, 4.0, 0, 2 * kPi);
+        cairo_arc(cr, icon_x, cy, 3.4, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.863, 0.149, 0.149, 1.0);
         cairo_fill(cr);
 
         int sec = static_cast<int>(
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - rec_start).count());
-        draw_pango_text(cr, lbl.empty() ? "正在录制" : lbl, "Sans Medium 9.5",
-                        icon_x + 14.0, cy, 0.094, 0.094, 0.106, 1.0);
-        draw_pango_text(cr, format_mmss(sec), "Monospace 9",
-                        icon_x + 74.0, cy, 0.443, 0.443, 0.478, 1.0);
+        draw_pango_text(cr, format_mmss(sec), "Monospace 8.8",
+                        icon_x + 12.0, cy, 0.25, 0.25, 0.28, 1.0);
 
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_width(cr, 2.0);
-        const double start_x = px + pw - 18.0 - static_cast<double>(bars_.size() - 1) * 4.2;
+        cairo_set_line_width(cr, 1.7);
+        const double start_x = px + pw - 15.0 - static_cast<double>(bars_.size() - 1) * 3.8;
         for (size_t i = 0; i < bars_.size(); ++i) {
-            double bh = std::max(2.5, bars_[i] * 15.0);
-            double bx = start_x + static_cast<double>(i) * 4.2;
+            double bh = std::max(2.2, bars_[i] * 12.5);
+            double bx = start_x + static_cast<double>(i) * 3.8;
             cairo_set_source_rgba(cr, 0.141, 0.345, 0.776, 0.28 + 0.72 * bars_[i]);
             cairo_move_to(cr, bx, cy - bh * 0.5);
             cairo_line_to(cr, bx, cy + bh * 0.5);
@@ -1013,26 +1011,26 @@ void HudOverlay::draw_pill(cairo_t* cr, int w, int h) {
         }
     } else if (st == UiState::Processing) {
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_width(cr, 1.8);
-        cairo_arc(cr, icon_x, cy, 5.5, 0, 2 * kPi);
+        cairo_set_line_width(cr, 1.7);
+        cairo_arc(cr, icon_x, cy, 4.8, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.141, 0.345, 0.776, 0.16);
         cairo_stroke(cr);
-        cairo_arc(cr, icon_x, cy, 5.5, spinner_angle_, spinner_angle_ + kPi * 1.1);
+        cairo_arc(cr, icon_x, cy, 4.8, spinner_angle_, spinner_angle_ + kPi * 1.1);
         cairo_set_source_rgba(cr, 0.141, 0.345, 0.776, 1.0);
         cairo_stroke(cr);
-        draw_pango_text(cr, lbl.empty() ? "识别中..." : lbl, "Sans Medium 9.5",
-                        icon_x + 14.0, cy, 0.15, 0.15, 0.17, 1.0);
+        draw_pango_text(cr, lbl.empty() ? "识别中..." : lbl, "Sans Medium 9",
+                        icon_x + 13.0, cy, 0.15, 0.15, 0.17, 1.0);
     } else if (st == UiState::Done) {
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-        cairo_set_line_width(cr, 1.9);
+        cairo_set_line_width(cr, 1.8);
         cairo_set_source_rgba(cr, 0.086, 0.639, 0.290, 1.0);
-        cairo_move_to(cr, icon_x - 3.8, cy + 0.4);
-        cairo_line_to(cr, icon_x - 1.0, cy + 3.2);
-        cairo_line_to(cr, icon_x + 4.2, cy - 2.8);
+        cairo_move_to(cr, icon_x - 3.4, cy + 0.3);
+        cairo_line_to(cr, icon_x - 0.9, cy + 2.8);
+        cairo_line_to(cr, icon_x + 3.8, cy - 2.4);
         cairo_stroke(cr);
-        draw_pango_text(cr, lbl.empty() ? "已输入" : lbl, "Sans Medium 9.5",
-                        icon_x + 14.0, cy, 0.094, 0.094, 0.106, 1.0);
+        draw_pango_text(cr, lbl.empty() ? "已输入" : lbl, "Sans Medium 9",
+                        icon_x + 13.0, cy, 0.094, 0.094, 0.106, 1.0);
     } else if (st == UiState::Error) {
         cairo_arc(cr, icon_x, cy, 4.0, 0, 2 * kPi);
         cairo_set_source_rgba(cr, 0.851, 0.467, 0.024, 1.0);
