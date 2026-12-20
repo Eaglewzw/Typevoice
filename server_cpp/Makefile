@@ -11,8 +11,8 @@ TARGET := typevoice-server
 
 all: $(TARGET)
 
-$(TARGET): typevoice_server.cpp
-	$(CXX) $(CXXFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS) $(LIBS)
+$(TARGET): typevoice_server.cpp persona_engine.cpp persona_engine.h
+	$(CXX) $(CXXFLAGS) $(INCLUDES) typevoice_server.cpp persona_engine.cpp -o $@ $(LDFLAGS) $(LIBS)
 
 clean:
 	rm -f $(TARGET)

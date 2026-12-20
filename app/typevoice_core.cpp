@@ -577,7 +577,8 @@ bool post_pcm_to_server(const Config& cfg,
                         const std::vector<int16_t>& pcm,
                         std::string& out_text,
                         std::string& out_language,
-                        std::string& out_latency_ms) {
+                        std::string& out_latency_ms,
+                        const std::string& active_app) {
     out_text.clear();
     out_language.clear();
     out_latency_ms.clear();
@@ -596,6 +597,15 @@ bool post_pcm_to_server(const Config& cfg,
             curl_free(escaped);
         } else {
             url += "&language=" + cfg.language;
+        }
+    }
+    if (!active_app.empty()) {
+        char* escaped = curl_easy_escape(curl, active_app.c_str(),
+                                         static_cast<int>(active_app.size()));
+        if (escaped) {
+            url += "&app=";
+            url += escaped;
+            curl_free(escaped);
         }
     }
 
@@ -634,7 +644,148 @@ bool post_pcm_to_server(const Config& cfg,
     return true;
 }
 
-// --- X11 paste & single-instance lock ---
+namespace {
+
+std::string replace_endpoint(const std::string& transcribe_url, const std::string& endpoint) {
+    std::string url = transcribe_url;
+    size_t pos = url.rfind("/transcribe");
+    if (pos != std::string::npos) {
+        url.replace(pos, std::strlen("/transcribe"), endpoint);
+    } else {
+        url += endpoint;
+    }
+    return url;
+}
+
+std::string json_escape_client(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 16);
+    for (unsigned char c : input) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c >= 0x20) out += static_cast<char>(c);
+        }
+    }
+    return out;
+}
+
+void parse_persona_json(const std::string& resp, PersonaState& out) {
+    out.auto_learn = (resp.find("\"auto_learn\":false") == std::string::npos);
+    out.keywords = extract_json_string(resp, "keywords");
+    out.auto_keywords = extract_json_string(resp, "auto_keywords");
+    out.style_profile = extract_json_string(resp, "style_profile");
+    out.app_rules = extract_json_string(resp, "app_rules");
+    std::string cnt = extract_json_number(resp, "history_count");
+    out.history_count = cnt.empty() ? 0 : std::atoi(cnt.c_str());
+}
+
+}  // namespace
+
+bool fetch_persona(const std::string& transcribe_url, PersonaState& out) {
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+    std::string url = replace_endpoint(transcribe_url, "/persona");
+    std::string resp;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+    CURLcode res = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    if (res != CURLE_OK || code != 200) return false;
+    parse_persona_json(resp, out);
+    return true;
+}
+
+bool update_persona(const std::string& transcribe_url, const PersonaState& in, PersonaState& out) {
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+    std::string url = replace_endpoint(transcribe_url, "/persona");
+    std::string payload = std::string("{\"auto_learn\":") + (in.auto_learn ? "true" : "false")
+                        + ",\"keywords\":\"" + json_escape_client(in.keywords)
+                        + "\",\"style_profile\":\"" + json_escape_client(in.style_profile)
+                        + "\",\"app_rules\":\"" + json_escape_client(in.app_rules) + "\"}";
+    std::string resp;
+    struct curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(payload.size()));
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+    CURLcode res = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (res != CURLE_OK || code != 200) return false;
+    parse_persona_json(resp, out);
+    return true;
+}
+
+bool trigger_persona_learn(const std::string& transcribe_url, PersonaState& out) {
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+    std::string url = replace_endpoint(transcribe_url, "/persona/learn");
+    std::string resp;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "{}");
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+    CURLcode res = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    if (res != CURLE_OK || code != 200) return false;
+    parse_persona_json(resp, out);
+    return resp.find("\"ok\":true") != std::string::npos;
+}
+
+// --- X11 paste, active app detection & single-instance lock ---
+
+std::string get_active_app_name() {
+    Display* dpy = XOpenDisplay(nullptr);
+    if (!dpy) return "";
+    Window focus = None;
+    int revert_to = 0;
+    XGetInputFocus(dpy, &focus, &revert_to);
+    std::string result;
+    Window cur = focus;
+    while (cur != None && cur != PointerRoot) {
+        XClassHint hint{};
+        if (XGetClassHint(dpy, cur, &hint)) {
+            std::string cls = hint.res_class ? hint.res_class : "";
+            std::string name = hint.res_name ? hint.res_name : "";
+            if (hint.res_class) XFree(hint.res_class);
+            if (hint.res_name) XFree(hint.res_name);
+            result = !cls.empty() ? to_lower(cls) : to_lower(name);
+            break;
+        }
+        Window root = None, parent = None;
+        Window* children = nullptr;
+        unsigned int nchildren = 0;
+        if (!XQueryTree(dpy, cur, &root, &parent, &children, &nchildren)) break;
+        if (children) XFree(children);
+        if (parent == root || parent == None) break;
+        cur = parent;
+    }
+    XCloseDisplay(dpy);
+    return result;
+}
 
 void inject_paste_shortcut() {
     Display* dpy = XOpenDisplay(nullptr);

@@ -28,6 +28,26 @@ struct PastePayload {
     bool no_paste = false;
 };
 
+void apply_paste_and_restore(GtkClipboard* cb, std::string text, bool had_prev, std::string prev_clip) {
+    gtk_clipboard_set_text(cb, text.c_str(), static_cast<gint>(text.size()));
+    gtk_clipboard_store(cb);
+
+    g_timeout_add(30, +[](gpointer) -> gboolean {
+        inject_paste_shortcut();
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+
+    if (had_prev) {
+        auto* restore_str = new std::string(std::move(prev_clip));
+        g_timeout_add(280, +[](gpointer d) -> gboolean {
+            std::unique_ptr<std::string> s(static_cast<std::string*>(d));
+            GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+            gtk_clipboard_set_text(c, s->c_str(), static_cast<gint>(s->size()));
+            return G_SOURCE_REMOVE;
+        }, restore_str);
+    }
+}
+
 gboolean paste_on_main_thread(gpointer data) {
     std::unique_ptr<PastePayload> p(static_cast<PastePayload*>(data));
     if (p->no_paste) {
@@ -36,34 +56,18 @@ gboolean paste_on_main_thread(gpointer data) {
     }
 
     GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-    std::string prev_clip;
-    bool had_prev = false;
-    if (p->restore_clipboard) {
-        gchar* old = gtk_clipboard_wait_for_text(cb);
-        if (old) {
-            prev_clip = old;
-            had_prev = true;
-            g_free(old);
-        }
-    }
-
-    gtk_clipboard_set_text(cb, p->text.c_str(), static_cast<gint>(p->text.size()));
-    gtk_clipboard_store(cb);
-
-    g_timeout_add(35, +[](gpointer) -> gboolean {
-        inject_paste_shortcut();
+    if (!p->restore_clipboard) {
+        apply_paste_and_restore(cb, std::move(p->text), false, "");
         return G_SOURCE_REMOVE;
-    }, nullptr);
-
-    if (had_prev) {
-        auto* restore_str = new std::string(std::move(prev_clip));
-        g_timeout_add(300, +[](gpointer d) -> gboolean {
-            std::unique_ptr<std::string> s(static_cast<std::string*>(d));
-            GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-            gtk_clipboard_set_text(c, s->c_str(), static_cast<gint>(s->size()));
-            return G_SOURCE_REMOVE;
-        }, restore_str);
     }
+
+    auto on_got_text = +[](GtkClipboard* clipboard, const gchar* old_text, gpointer user_data) {
+        std::unique_ptr<PastePayload> payload(static_cast<PastePayload*>(user_data));
+        bool had_prev = (old_text != nullptr);
+        std::string prev = had_prev ? std::string(old_text) : std::string();
+        apply_paste_and_restore(clipboard, std::move(payload->text), had_prev, std::move(prev));
+    };
+    gtk_clipboard_request_text(cb, on_got_text, p.release());
     return G_SOURCE_REMOVE;
 }
 
@@ -232,9 +236,10 @@ int main(int argc, char** argv) {
             snap = cfg;
         }
 
-        std::thread([snap, pcm = std::move(pcm), &hud, &main_win]() {
+        std::string active_app = get_active_app_name();
+        std::thread([snap, active_app, pcm = std::move(pcm), &hud, &main_win]() {
             std::string text, lang, ms;
-            if (!post_pcm_to_server(snap, pcm, text, lang, ms)) {
+            if (!post_pcm_to_server(snap, pcm, text, lang, ms, active_app)) {
                 hud.set_state(UiState::Error, "服务未连接");
                 main_win.set_dictation_state(
                     UiState::Error, "服务未连接，请确认 qwen3-asr-server 正在运行");

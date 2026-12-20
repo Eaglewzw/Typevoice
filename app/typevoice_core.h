@@ -69,6 +69,15 @@ struct UsageStats {
     double avg_latency_ms = 0.0;
 };
 
+struct PersonaState {
+    bool auto_learn = true;
+    std::string keywords;
+    std::string auto_keywords;
+    std::string style_profile;
+    std::string app_rules;
+    int history_count = 0;
+};
+
 // Utility & Config / History persistence
 std::string current_time_str();
 std::string current_date_str();
@@ -93,9 +102,15 @@ bool post_pcm_to_server(const Config& cfg,
                         const std::vector<int16_t>& pcm,
                         std::string& out_text,
                         std::string& out_language,
-                        std::string& out_latency_ms);
+                        std::string& out_latency_ms,
+                        const std::string& active_app = "");
 
-// X11 paste & single-instance lock
+bool fetch_persona(const std::string& transcribe_url, PersonaState& out);
+bool update_persona(const std::string& transcribe_url, const PersonaState& in, PersonaState& out);
+bool trigger_persona_learn(const std::string& transcribe_url, PersonaState& out);
+
+// X11 paste, active app detection & single-instance lock
+std::string get_active_app_name();
 void inject_paste_shortcut();
 int acquire_single_instance_lock();  // returns fd >= 0 on success, -1 if already running (sends SIGUSR1)
 

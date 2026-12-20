@@ -1,3 +1,4 @@
+#include "persona_engine.h"
 #include "qwen3_asr.h"
 #include "httplib.h"
 
@@ -63,13 +64,11 @@ void append_utf8(std::string& out, uint32_t cp) {
     }
 }
 
-std::string extract_openai_content(const std::string& json) {
-    // Locate "message":{... "content":"..."
-    size_t msg_pos = json.find("\"message\"");
-    size_t search_from = (msg_pos != std::string::npos) ? msg_pos : 0;
-    size_t pos = json.find("\"content\"", search_from);
+std::string extract_json_string_field(const std::string& json, const std::string& key, size_t search_from = 0) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = json.find(needle, search_from);
     if (pos == std::string::npos) return "";
-    pos += 9;
+    pos += needle.size();
     while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
     if (pos >= json.size() || json[pos] != '"') return "";
     ++pos;
@@ -113,6 +112,23 @@ std::string extract_openai_content(const std::string& json) {
     return out;
 }
 
+bool extract_json_bool_field(const std::string& json, const std::string& key, bool default_val) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return default_val;
+    pos += needle.size();
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':' || json[pos] == '\t')) ++pos;
+    if (json.compare(pos, 4, "true") == 0) return true;
+    if (json.compare(pos, 5, "false") == 0) return false;
+    return default_val;
+}
+
+std::string extract_openai_content(const std::string& json) {
+    size_t msg_pos = json.find("\"message\"");
+    size_t search_from = (msg_pos != std::string::npos) ? msg_pos : 0;
+    return extract_json_string_field(json, "content", search_from);
+}
+
 std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
     if (a == std::string::npos) return "";
@@ -128,40 +144,46 @@ std::string strip_think_tags(const std::string& s) {
     return trim(s);
 }
 
-const char* kPolishSystemPrompt =
-    "你是专业的语音听写整理助手。请将用户的原始语音识别结果整理为干净、准确、自然的书面文字，严格遵守：\n"
-    "1. 删除口癖、语气词和结巴重复字词（如“呃、嗯、啊、那个、这个这个、纯纯、文文文字、优化优化一下、我我现在”）。\n"
-    "2. 句中改口只保留最终意图（例：“把那个发给张三，不对，发给李四” -> “发给李四”）。\n"
-    "3. 修正同音误听和中英文技术词（例：“C加加”->“C++”、“G G M L”->“GGML”、“千万一点七B”->“Qwen3-1.7B”、“DB文件”->“deb文件”、“Type Voice”->“Typevoice”）。\n"
-    "4. 零扩写：绝不补充没说过的内容、不回答问题、不加解释或引号，只输出整理后的最终句子。\n"
-    "示例输入：呃，帮我用纯纯C加加和G G M L优化优化一下我我现在文文文字整理的这个DB文件。\n"
-    "示例输出：帮我用纯C++和GGML优化一下我现在文字整理的这个deb文件。";
-
-std::string polish_with_local_llm(const std::string& polish_host, int polish_port, const std::string& raw_text) {
-    if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
-        return raw_text;
+std::string call_local_llm(const std::string& polish_host, int polish_port,
+                           const std::string& sys_prompt,
+                           const std::string& user_prompt,
+                           int max_tokens = 512) {
+    if (polish_host.empty() || polish_port <= 0) {
+        return "";
     }
 
     httplib::Client cli(polish_host, polish_port);
     cli.set_connection_timeout(1, 0);
-    cli.set_read_timeout(8, 0);
+    cli.set_read_timeout(12, 0);
 
     std::string payload =
         "{\"model\":\"qwen3-1.7b\","
         "\"temperature\":0.1,"
         "\"top_p\":0.8,"
-        "\"max_tokens\":512,"
+        "\"max_tokens\":" + std::to_string(max_tokens) + ","
         "\"chat_template_kwargs\":{\"enable_thinking\":false},"
         "\"messages\":["
-        "{\"role\":\"system\",\"content\":\"" + json_escape(kPolishSystemPrompt) + "\"},"
-        "{\"role\":\"user\",\"content\":\"" + json_escape(raw_text + " /no_think") + "\"}"
+        "{\"role\":\"system\",\"content\":\"" + json_escape(sys_prompt) + "\"},"
+        "{\"role\":\"user\",\"content\":\"" + json_escape(user_prompt) + "\"}"
         "]}";
 
     auto res = cli.Post("/v1/chat/completions", payload, "application/json");
     if (!res || res->status != 200) {
+        return "";
+    }
+    return strip_think_tags(extract_openai_content(res->body));
+}
+
+std::string polish_with_local_llm(const std::string& polish_host, int polish_port,
+                                  const typevoice::PersonaEngine& persona,
+                                  const std::string& raw_text,
+                                  const std::string& active_app) {
+    if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
         return raw_text;
     }
-    std::string cleaned = strip_think_tags(extract_openai_content(res->body));
+
+    std::string sys_prompt = persona.buildSystemPrompt(raw_text, active_app);
+    std::string cleaned = call_local_llm(polish_host, polish_port, sys_prompt, raw_text + " /no_think", 512);
     // Safety guard against empty or runaway expansion
     if (cleaned.empty() || cleaned.size() > raw_text.size() * 2 + 64) {
         return raw_text;
@@ -169,8 +191,17 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
     return cleaned;
 }
 
+std::string persona_to_json(const typevoice::PersonaSnapshot& snap) {
+    return std::string("{\"auto_learn\":") + (snap.auto_learn ? "true" : "false")
+        + ",\"keywords\":\"" + json_escape(snap.keywords)
+        + "\",\"auto_keywords\":\"" + json_escape(snap.auto_keywords)
+        + "\",\"style_profile\":\"" + json_escape(snap.style_profile)
+        + "\",\"app_rules\":\"" + json_escape(snap.app_rules)
+        + "\",\"history_count\":" + std::to_string(snap.history_count) + "}";
+}
+
 void print_usage(const char* prog) {
-    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3-1.7B Polisher)\n\n"
+    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3-1.7B Personal Polisher)\n\n"
               << "Usage: " << prog << " [options]\n"
               << "  -m, --model <path>     Path to Qwen3-ASR GGUF model\n"
               << "  --host <host>          Bind host (default: 127.0.0.1)\n"
@@ -241,6 +272,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load0).count();
+
+    typevoice::PersonaEngine persona;
+    persona.load();
+
+    auto llm_caller = [polish_host, polish_port](const std::string& sys_p,
+                                                 const std::string& usr_p,
+                                                 int mt) -> std::string {
+        return call_local_llm(polish_host, polish_port, sys_p, usr_p, mt);
+    };
+    persona.maybeInitialLearnAsync(llm_caller);
+
     std::cout << "[Typevoice C++ Server] Loaded in " << load_s
               << "s. Listening on http://" << host << ":" << port
               << " (Polisher: " << polish_host << ":" << polish_port << ")" << std::endl;
@@ -254,7 +296,39 @@ int main(int argc, char** argv) {
 
     svr.Get("/health", [polish_port](const httplib::Request&, httplib::Response& res) {
         std::string body = std::string("{\"status\":\"ok\",\"model_loaded\":true,\"engine\":\"qwen3-asr.cpp\",\"polish_enabled\":")
-                         + (polish_port > 0 ? "true" : "false") + "}";
+                         + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true}";
+        res.set_content(body, "application/json");
+    });
+
+    svr.Get("/persona", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(persona_to_json(persona.getSnapshot()), "application/json");
+    });
+
+    svr.Post("/persona", [&](const httplib::Request& req, httplib::Response& res) {
+        auto cur = persona.getSnapshot();
+        bool auto_learn = extract_json_bool_field(req.body, "auto_learn", cur.auto_learn);
+        std::string keywords = (req.body.find("\"keywords\"") != std::string::npos)
+            ? extract_json_string_field(req.body, "keywords")
+            : cur.keywords;
+        std::string style = (req.body.find("\"style_profile\"") != std::string::npos)
+            ? extract_json_string_field(req.body, "style_profile")
+            : cur.style_profile;
+        bool has_rules = (req.body.find("\"app_rules\"") != std::string::npos);
+        std::string app_rules = has_rules ? extract_json_string_field(req.body, "app_rules") : cur.app_rules;
+        bool manual_style = (req.body.find("\"style_profile\"") != std::string::npos) && (style != cur.style_profile);
+        persona.updateUserSettings(auto_learn, keywords, style, manual_style, app_rules, has_rules);
+        res.set_content(persona_to_json(persona.getSnapshot()), "application/json");
+    });
+
+    svr.Post("/persona/learn", [&](const httplib::Request&, httplib::Response& res) {
+        // Explicit user request to re-learn style from history: unlock style first
+        auto cur = persona.getSnapshot();
+        persona.updateUserSettings(cur.auto_learn, cur.keywords, "", false);
+        std::string summary;
+        bool ok = persona.learnFromHistory(llm_caller, summary);
+        auto snap = persona.getSnapshot();
+        std::string body = std::string("{\"ok\":") + (ok ? "true" : "false")
+                         + ",\"persona\":" + persona_to_json(snap) + "}";
         res.set_content(body, "application/json");
     });
 
@@ -277,6 +351,10 @@ int main(int argc, char** argv) {
         std::string language;
         if (req.has_param("language")) {
             language = req.get_param_value("language");
+        }
+        std::string active_app;
+        if (req.has_param("app")) {
+            active_app = req.get_param_value("app");
         }
         bool do_polish = true;
         if (req.has_param("polish")) {
@@ -313,7 +391,15 @@ int main(int argc, char** argv) {
         }
 
         std::string raw_text = trim(result.text);
-        std::string final_text = do_polish ? polish_with_local_llm(polish_host, polish_port, raw_text) : raw_text;
+        std::string final_text = do_polish
+            ? polish_with_local_llm(polish_host, polish_port, persona, raw_text, active_app)
+            : raw_text;
+
+        // Continuously learn from user's utterances in the background
+        if (!final_text.empty()) {
+            persona.recordUtterance(final_text, llm_caller);
+        }
+
         double elapsed_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - t0).count();
 
