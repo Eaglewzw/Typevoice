@@ -6,9 +6,12 @@
 #include <X11/keysym.h>
 #include <alsa/asoundlib.h>
 #include <curl/curl.h>
+#include <fcntl.h>
 #include <gtk/gtk.h>
 #include <pulse/error.h>
 #include <pulse/simple.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -630,6 +633,36 @@ void on_signal(int) {
     }, nullptr);
 }
 
+int acquire_single_instance_lock() {
+    const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
+    std::string lock_path = runtime_dir
+        ? (std::string(runtime_dir) + "/qwen3-typeless.lock")
+        : ("/tmp/qwen3-typeless-" + std::to_string(getuid()) + ".lock");
+    int fd = open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return -1;
+    }
+    std::string pid_str = std::to_string(getpid()) + "\n";
+    if (ftruncate(fd, 0) == 0) {
+        ssize_t ignored = write(fd, pid_str.c_str(), pid_str.size());
+        (void)ignored;
+    }
+    return fd;
+}
+
+bool is_any_keycode_physically_down(Display* dpy, const std::vector<KeyCode>& codes) {
+    char keys[32] = {};
+    XQueryKeymap(dpy, keys);
+    for (KeyCode kc : codes) {
+        if ((keys[kc / 8] & (1 << (kc % 8))) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void print_usage(const char* prog) {
     std::cout << "Qwen3-Typeless: Local Push-to-Talk & Hands-Free Voice Dictation (X11)\n\n"
               << "Usage: " << prog << " [options]\n"
@@ -686,6 +719,12 @@ int main(int argc, char** argv) {
             print_usage(argv[0]);
             return 1;
         }
+    }
+
+    int lock_fd = acquire_single_instance_lock();
+    if (lock_fd < 0) {
+        std::cerr << "[Qwen3-Typeless] Another instance is already running. Exiting." << std::endl;
+        return 0;
     }
 
     if (!XInitThreads()) {
@@ -848,6 +887,10 @@ int main(int argc, char** argv) {
                         }
                     }
                 } else if (evtype == XI_RawKeyRelease && key_down) {
+                    // Ignore synthetic X11 key auto-repeat releases while key is still physically held
+                    if (is_any_keycode_physically_down(dpy, target_codes)) {
+                        continue;
+                    }
                     key_down = false;
                     if (!hands_free && recorder.is_recording()) {
                         auto held_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -873,5 +916,6 @@ int main(int argc, char** argv) {
     if (x11_thread.joinable()) x11_thread.join();
     recorder.stop_and_take();
     curl_global_cleanup();
+    close(lock_fd);
     return 0;
 }
