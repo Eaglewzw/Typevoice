@@ -98,11 +98,11 @@ gboolean on_draw_minimal_brand_icon(GtkWidget*, cairo_t* cr, gpointer) {
     return FALSE;
 }
 
-// Fresh showroom-crisp Glacier Ceramic & Electric Sapphire light desktop CSS
+// Pure-White Luminous Minimalist Desktop CSS (crisp showroom-fresh palette)
 const char* kEditorialLightCss = R"CSS(
 window.tv-window {
-    background-color: #F8FAFC;
-    color: #0F172A;
+    background-color: #FFFFFF;
+    color: #111111;
     font-family: "Noto Sans CJK SC", "Inter", "Ubuntu", "Cantarell", sans-serif;
     font-size: 13px;
 }
@@ -114,29 +114,29 @@ stack {
 }
 
 .tv-sidebar-wrap {
-    background-color: transparent;
-    padding: 0px;
+    background-color: #FFFFFF;
+    padding: 10px 0px 10px 10px;
 }
 
 .tv-sidebar {
-    background-color: #F1F5F9;
-    border-radius: 0px;
-    border-right: 1px solid rgba(15, 23, 42, 0.065);
+    background-color: #F7F7F8;
+    border-radius: 16px;
+    border: 1px solid rgba(0, 0, 0, 0.04);
     padding: 18px 12px 14px 12px;
 }
 
 .tv-brand-title {
-    font-size: 15.5px;
+    font-size: 16px;
     font-weight: 700;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-brand-tag {
-    background-color: #ECFDF5;
-    color: #059669;
-    border: 1px solid rgba(16, 185, 129, 0.25);
+    background-color: #ECECEF;
+    color: #6B6B73;
+    border: none;
     border-radius: 6px;
-    padding: 1px 6px;
+    padding: 2px 7px;
     font-size: 10.5px;
     font-weight: 600;
 }
@@ -144,35 +144,35 @@ stack {
 button.tv-nav-btn {
     background-image: none;
     background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 9px;
+    border: none;
+    border-radius: 10px;
     padding: 8px 12px;
-    color: #475569;
-    font-size: 13px;
+    color: #52525B;
+    font-size: 13.5px;
     font-weight: 500;
     box-shadow: none;
-    transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+    transition: background-color 110ms ease, color 110ms ease;
 }
 
 button.tv-nav-btn:hover {
-    background-color: rgba(255, 255, 255, 0.65);
-    color: #0F172A;
+    background-color: rgba(0, 0, 0, 0.045);
+    color: #111111;
 }
 
 button.tv-nav-btn.active {
-    background-color: #FFFFFF;
-    color: #1D4ED8;
+    background-color: #E7E7EB;
+    color: #111111;
     font-weight: 600;
-    border: 1px solid rgba(37, 99, 235, 0.14);
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.055);
+    border: none;
+    box-shadow: none;
 }
 
 .tv-sidebar-card {
     background-color: #FFFFFF;
-    border: 1px solid rgba(15, 23, 42, 0.065);
-    border-radius: 12px;
-    padding: 12px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035), 0 4px 12px rgba(15, 23, 42, 0.025);
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    border-radius: 14px;
+    padding: 13px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
 }
 
 .tv-dot-ok {
@@ -188,194 +188,189 @@ button.tv-nav-btn.active {
 .tv-status-title {
     font-size: 12.5px;
     font-weight: 600;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-status-sub {
     font-size: 11px;
-    color: #64748B;
+    color: #8E8E93;
 }
 
 button.tv-btn-blue,
 button.tv-btn-primary {
-    background-image: linear-gradient(180deg, #3B82F6 0%, #2563EB 100%);
-    background-color: #2563EB;
+    background-image: none;
+    background-color: #1E5BF0;
     color: #FFFFFF;
-    border: 1px solid rgba(29, 78, 216, 0.85);
-    border-radius: 9px;
-    padding: 7px 14px;
+    border: none;
+    border-radius: 999px;
+    padding: 8px 16px;
     font-size: 12.5px;
     font-weight: 600;
-    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.24);
+    box-shadow: 0 2px 8px rgba(30, 91, 240, 0.24);
     transition: background-color 110ms ease, box-shadow 110ms ease;
 }
 
 button.tv-btn-blue:hover,
 button.tv-btn-primary:hover {
-    background-image: linear-gradient(180deg, #2563EB 0%, #1D4ED8 100%);
-    background-color: #1D4ED8;
-    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.30);
+    background-color: #164BD6;
+    box-shadow: 0 3px 10px rgba(30, 91, 240, 0.30);
 }
 
 button.tv-btn-blue:active,
 button.tv-btn-primary:active {
-    background-image: none;
-    background-color: #1E40AF;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+    background-color: #123EB5;
+    box-shadow: none;
 }
 
 button.tv-btn-recording {
-    background-image: linear-gradient(180deg, #F43F5E 0%, #E11D48 100%);
-    background-color: #E11D48;
+    background-image: none;
+    background-color: #EF4444;
     color: #FFFFFF;
-    border: 1px solid rgba(190, 18, 60, 0.85);
-    border-radius: 9px;
-    padding: 7px 14px;
+    border: none;
+    border-radius: 999px;
+    padding: 8px 16px;
     font-size: 12.5px;
     font-weight: 600;
-    box-shadow: 0 2px 6px rgba(225, 29, 72, 0.25);
+    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.26);
     transition: background-color 110ms ease;
 }
 
 button.tv-btn-recording:hover {
-    background-image: linear-gradient(180deg, #E11D48 0%, #BE123C 100%);
-    background-color: #BE123C;
+    background-color: #DC2626;
 }
 
 button.tv-btn-recording:active {
-    background-image: none;
-    background-color: #9F1239;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+    background-color: #B91C1C;
 }
 
 button.tv-btn-secondary {
     background-image: none;
-    background-color: #FFFFFF;
-    color: #334155;
-    border: 1px solid rgba(15, 23, 42, 0.11);
-    border-radius: 9px;
-    padding: 6px 12px;
+    background-color: #F7F7F8;
+    color: #27272A;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 10px;
+    padding: 6px 13px;
     font-size: 12.5px;
     font-weight: 500;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
-    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+    box-shadow: none;
+    transition: background-color 110ms ease, border-color 110ms ease;
 }
 
 button.tv-btn-secondary:hover {
-    background-color: #F8FAFC;
-    color: #0F172A;
-    border-color: rgba(37, 99, 235, 0.28);
+    background-color: #EFEFF2;
+    color: #111111;
+    border-color: rgba(0, 0, 0, 0.14);
 }
 
 button.tv-btn-secondary:active {
-    background-color: #F1F5F9;
+    background-color: #E7E7EB;
 }
 
 /* Home & shared cards */
 .tv-hero-headline {
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 700;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-card-white {
     background-color: #FFFFFF;
-    border: 1px solid rgba(15, 23, 42, 0.065);
-    border-radius: 12px;
-    padding: 2px 16px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035), 0 4px 14px rgba(15, 23, 42, 0.02);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: 16px;
+    padding: 4px 18px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.035);
 }
 
 .tv-shortcut-row {
-    padding: 11px 0px;
-    border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+    padding: 12px 0px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.055);
 }
 
 .tv-shortcut-row-last {
-    padding: 11px 0px;
+    padding: 12px 0px;
     border-bottom: none;
 }
 
 .tv-shortcut-title {
     font-size: 13.5px;
     font-weight: 600;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-shortcut-desc {
     font-size: 12px;
-    color: #64748B;
+    color: #8E8E93;
 }
 
 .tv-keycap {
     background-image: none;
-    background-color: #F8FAFC;
-    color: #334155;
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    border-bottom: 2px solid rgba(15, 23, 42, 0.16);
+    background-color: #FFFFFF;
+    color: #111111;
+    border: 1px solid rgba(0, 0, 0, 0.28);
+    border-bottom: 2px solid rgba(0, 0, 0, 0.34);
     border-radius: 7px;
-    padding: 3px 10px;
+    padding: 3px 11px;
     font-size: 12px;
     font-weight: 600;
 }
 
 .tv-keycap-accent {
-    background-image: none;
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border: 1px solid rgba(37, 99, 235, 0.22);
-    border-bottom: 2px solid rgba(37, 99, 235, 0.34);
+    background-image: linear-gradient(180deg, #FFFFFF 0%, #EEF2FF 100%);
+    background-color: #F4F7FF;
+    color: #111111;
+    border: 1px solid rgba(30, 91, 240, 0.36);
+    border-bottom: 2px solid rgba(30, 91, 240, 0.45);
     border-radius: 7px;
-    padding: 3px 10px;
+    padding: 3px 11px;
     font-size: 12px;
     font-weight: 600;
 }
 
 .tv-right-card {
-    background-color: #FFFFFF;
-    border: 1px solid rgba(15, 23, 42, 0.065);
-    border-radius: 12px;
-    padding: 12px 14px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035), 0 4px 14px rgba(15, 23, 42, 0.02);
+    background-color: #F7F7F8;
+    border: none;
+    border-radius: 16px;
+    padding: 14px 16px;
+    box-shadow: none;
 }
 
 .tv-stat-val {
-    font-size: 14px;
+    font-size: 14.5px;
     font-weight: 700;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-stat-lbl {
     font-size: 12px;
-    color: #64748B;
+    color: #6B6B73;
 }
 
 .tv-section-heading,
 .tv-section-title {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
-    color: #475569;
+    color: #27272A;
 }
 
 .tv-version-footer {
     font-size: 11px;
-    color: #94A3B8;
+    color: #A1A1AA;
 }
 
 /* History, Dictionary & Settings */
 .tv-page-title {
-    font-size: 19px;
+    font-size: 20px;
     font-weight: 700;
-    color: #0F172A;
+    color: #111111;
 }
 
 entry.tv-search {
     background-image: none;
-    background-color: #F8FAFC;
-    color: #0F172A;
-    border: 1px solid rgba(15, 23, 42, 0.11);
-    border-radius: 8px;
-    padding: 6px 10px;
+    background-color: #F7F7F8;
+    color: #111111;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 10px;
+    padding: 6px 11px;
     min-height: 18px;
     box-shadow: none;
     transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
@@ -383,32 +378,32 @@ entry.tv-search {
 
 entry.tv-search:focus {
     background-color: #FFFFFF;
-    border-color: #2563EB;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    border-color: #1E5BF0;
+    box-shadow: 0 0 0 3px rgba(30, 91, 240, 0.12);
 }
 
 .tv-hist-row {
-    background-color: #FFFFFF;
-    border: 1px solid rgba(15, 23, 42, 0.065);
-    border-radius: 11px;
-    padding: 11px 15px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-    transition: border-color 110ms ease, box-shadow 110ms ease;
+    background-color: #F7F7F8;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 12px 16px;
+    box-shadow: none;
+    transition: background-color 110ms ease, border-color 110ms ease;
 }
 
 .tv-hist-row:hover {
-    border-color: rgba(37, 99, 235, 0.25);
-    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    background-color: #F2F2F5;
+    border-color: rgba(0, 0, 0, 0.06);
 }
 
 .tv-hist-text {
     font-size: 13.5px;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-hist-meta {
     font-size: 11px;
-    color: #94A3B8;
+    color: #8E8E93;
 }
 
 button.tv-link-btn {
@@ -416,98 +411,98 @@ button.tv-link-btn {
     background-color: transparent;
     border: none;
     padding: 2px 6px;
-    color: #64748B;
+    color: #6B6B73;
     font-size: 12px;
     box-shadow: none;
 }
 
 button.tv-link-btn:hover {
-    color: #1D4ED8;
+    color: #1E5BF0;
 }
 
 button.tv-link-danger:hover {
-    color: #E11D48;
+    color: #EF4444;
 }
 
 .tv-empty-label {
     font-size: 12.5px;
-    color: #94A3B8;
+    color: #8E8E93;
 }
 
 .tv-settings-group {
-    background-color: #FFFFFF;
-    border: 1px solid rgba(15, 23, 42, 0.065);
-    border-radius: 12px;
-    padding: 2px 16px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035), 0 4px 14px rgba(15, 23, 42, 0.02);
+    background-color: #F7F7F8;
+    border: none;
+    border-radius: 16px;
+    padding: 4px 18px;
+    box-shadow: none;
 }
 
 .tv-setting-row {
-    padding: 11px 0px;
-    border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+    padding: 12px 0px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.055);
 }
 
 .tv-setting-row-last {
-    padding: 11px 0px;
+    padding: 12px 0px;
     border-bottom: none;
 }
 
 .tv-setting-label {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
-    color: #0F172A;
+    color: #111111;
 }
 
 .tv-setting-desc {
     font-size: 11.5px;
-    color: #64748B;
+    color: #8E8E93;
 }
 
 combobox button.combo {
     background-image: none;
     background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    border-radius: 8px;
+    color: #111111;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 9px;
     padding: 5px 10px;
     font-size: 12.5px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    box-shadow: none;
 }
 
 combobox button.combo:hover {
-    background-color: #F8FAFC;
-    border-color: rgba(37, 99, 235, 0.30);
+    background-color: #FAFAFB;
+    border-color: rgba(0, 0, 0, 0.22);
 }
 
 checkbutton.tv-check {
-    color: #334155;
+    color: #27272A;
     font-size: 12.5px;
 }
 
 scrollbar slider {
-    background-color: rgba(15, 23, 42, 0.14);
+    background-color: rgba(0, 0, 0, 0.14);
     border-radius: 4px;
     min-width: 5px;
 }
 
 scrollbar slider:hover {
-    background-color: rgba(15, 23, 42, 0.26);
+    background-color: rgba(0, 0, 0, 0.26);
 }
 
 .tv-kw-chip {
-    background-color: #F1F5F9;
-    color: #334155;
-    border: 1px solid rgba(15, 23, 42, 0.07);
-    border-radius: 14px;
+    background-color: #FFFFFF;
+    color: #27272A;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 999px;
     padding: 3px 11px;
     font-size: 12px;
 }
 
 .tv-dict-chip {
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border: 1px solid rgba(37, 99, 235, 0.20);
-    border-radius: 14px;
+    background-color: #EEF3FF;
+    color: #1E5BF0;
+    border: 1px solid rgba(30, 91, 240, 0.18);
+    border-radius: 999px;
     padding: 2px 6px 2px 11px;
     font-size: 12.5px;
     font-weight: 500;
@@ -518,7 +513,7 @@ button.tv-dict-chip-del {
     background-color: transparent;
     border: none;
     box-shadow: none;
-    color: rgba(29, 78, 216, 0.55);
+    color: rgba(30, 91, 240, 0.55);
     padding: 0px 4px;
     min-width: 16px;
     min-height: 16px;
@@ -527,8 +522,8 @@ button.tv-dict-chip-del {
 }
 
 button.tv-dict-chip-del:hover {
-    color: #E11D48;
-    background-color: rgba(225, 29, 72, 0.08);
+    color: #EF4444;
+    background-color: rgba(239, 68, 68, 0.08);
     border-radius: 10px;
 }
 )CSS";
