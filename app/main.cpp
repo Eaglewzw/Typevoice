@@ -112,14 +112,9 @@ struct ManagedServices {
                     cfg.server_url.find("localhost") != std::string::npos);
         if (!is_local) return;
 
-        // When launched by systemd (qwen3-typeless.service), systemd Wants= already starts
-        // qwen3-asr-server.service and typevoice-polisher.service together with Typevoice.
-        if (std::getenv("INVOCATION_ID") != nullptr) {
-            return;
-        }
-
-        // Launched from desktop icon or terminal: start both backend services asynchronously
-        // so the window appears immediately while models load (~0.9s).
+        // Always request systemd to start both backend services asynchronously (100% idempotent
+        // whether launched from GNOME desktop .scope, terminal, or qwen3-typeless.service).
+        // Fall back to direct spawn only if systemd user units are unavailable.
         std::string server_url = cfg.server_url;
         std::thread([this, server_url]() {
             int rc = std::system("systemctl --user start qwen3-asr-server typevoice-polisher >/dev/null 2>&1");
