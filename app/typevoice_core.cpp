@@ -361,14 +361,26 @@ std::vector<HistoryEntry> load_history_file() {
 
         std::vector<size_t> tabs;
         size_t pos = 0;
-        while (tabs.size() < 5) {
+        while (tabs.size() < 6) {
             size_t t = line.find('\t', pos);
             if (t == std::string::npos) break;
             tabs.push_back(t);
             pos = t + 1;
         }
 
-        if (tabs.size() >= 5) {
+        if (tabs.size() >= 6) {
+            // 7-field format: id, date, timestamp, language, latency_ms, text, raw_text
+            HistoryEntry e;
+            e.id = line.substr(0, tabs[0]);
+            e.date = line.substr(tabs[0] + 1, tabs[1] - tabs[0] - 1);
+            e.timestamp = line.substr(tabs[1] + 1, tabs[2] - tabs[1] - 1);
+            e.language = line.substr(tabs[2] + 1, tabs[3] - tabs[2] - 1);
+            e.latency_ms = line.substr(tabs[3] + 1, tabs[4] - tabs[3] - 1);
+            e.text = line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1);
+            e.raw_text = line.substr(tabs[5] + 1);
+            if (e.id.empty()) e.id = "entry-" + std::to_string(++legacy_idx);
+            items.push_back(std::move(e));
+        } else if (tabs.size() >= 5) {
             // 6-field format: id, date, timestamp, language, latency_ms, text
             HistoryEntry e;
             e.id = line.substr(0, tabs[0]);
@@ -406,7 +418,8 @@ void save_history_file(const std::vector<HistoryEntry>& entries) {
           << sanitize_tsv_field(e.timestamp) << '\t'
           << sanitize_tsv_field(e.language) << '\t'
           << sanitize_tsv_field(e.latency_ms) << '\t'
-          << sanitize_tsv_field(e.text) << '\n';
+          << sanitize_tsv_field(e.text) << '\t'
+          << sanitize_tsv_field(e.raw_text) << '\n';
     }
 }
 
@@ -421,7 +434,8 @@ void append_history_file(const HistoryEntry& entry) {
       << sanitize_tsv_field(entry.timestamp) << '\t'
       << sanitize_tsv_field(entry.language) << '\t'
       << sanitize_tsv_field(entry.latency_ms) << '\t'
-      << sanitize_tsv_field(entry.text) << '\n';
+      << sanitize_tsv_field(entry.text) << '\t'
+      << sanitize_tsv_field(entry.raw_text) << '\n';
 }
 
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path) {
@@ -578,7 +592,8 @@ bool post_pcm_to_server(const Config& cfg,
                         std::string& out_text,
                         std::string& out_language,
                         std::string& out_latency_ms,
-                        const std::string& active_app) {
+                        const std::string& active_app,
+                        std::string* out_raw_text) {
     out_text.clear();
     out_language.clear();
     out_latency_ms.clear();
@@ -641,6 +656,9 @@ bool post_pcm_to_server(const Config& cfg,
     out_text = extract_json_string(response, "text");
     out_language = extract_json_string(response, "language");
     out_latency_ms = extract_json_number(response, "elapsed_ms");
+    if (out_raw_text) {
+        *out_raw_text = extract_json_string(response, "raw_text");
+    }
     return true;
 }
 
@@ -753,6 +771,77 @@ bool trigger_persona_learn(const std::string& transcribe_url, PersonaState& out)
     if (res != CURLE_OK || code != 200) return false;
     parse_persona_json(resp, out);
     return resp.find("\"ok\":true") != std::string::npos;
+}
+
+bool repolish_text_on_server(const std::string& transcribe_url,
+                             const std::string& input_text,
+                             std::string& out_polished) {
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+    std::string url = replace_endpoint(transcribe_url, "/repolish");
+    std::string payload = std::string("{\"text\":\"") + json_escape_client(input_text) + "\"}";
+    std::string resp;
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(payload.size()));
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+
+    CURLcode res = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (res != CURLE_OK || code != 200) return false;
+    std::string cleaned = extract_json_string(resp, "text");
+    if (cleaned.empty()) return false;
+    out_polished = std::move(cleaned);
+    return true;
+}
+
+std::string append_correction_dataset(const std::string& raw_text,
+                                      const std::string& polished_text,
+                                      const std::string& corrected_text,
+                                      const std::string& language) {
+    if (corrected_text.empty()) return "";
+
+    std::string dir;
+    const char* project_root = "/home/verser/Python/Qwen3-ASR";
+    if (access(project_root, W_OK) == 0) {
+        dir = std::string(project_root) + "/data/corrections";
+    } else {
+        const char* home = std::getenv("HOME");
+        dir = home ? (std::string(home) + "/.local/share/typevoice/corrections")
+                   : "/tmp/typevoice_corrections";
+    }
+
+    std::string path = dir + "/corrections.jsonl";
+    ensure_parent_dir(path);
+
+    std::string src_input = raw_text.empty() ? polished_text : raw_text;
+    std::string ts = current_date_str() + " " + current_time_str();
+    std::string line = std::string("{\"id\":\"") + json_escape_client(unique_entry_id())
+        + "\",\"timestamp\":\"" + json_escape_client(ts)
+        + "\",\"language\":\"" + json_escape_client(language)
+        + "\",\"raw_text\":\"" + json_escape_client(raw_text)
+        + "\",\"polished_text\":\"" + json_escape_client(polished_text)
+        + "\",\"corrected_text\":\"" + json_escape_client(corrected_text)
+        + "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape_client(src_input)
+        + "\"},{\"role\":\"assistant\",\"content\":\"" + json_escape_client(corrected_text)
+        + "\"}]}\n";
+
+    std::ofstream f(path, std::ios::app);
+    if (!f) return "";
+    f << line;
+    f.flush();
+    return f.good() ? path : "";
 }
 
 // --- X11 paste, active app detection & single-instance lock ---

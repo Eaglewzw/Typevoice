@@ -452,6 +452,27 @@ entry.tv-search:focus {
     box-shadow: 0 0 0 3px rgba(30, 91, 240, 0.12);
 }
 
+scrolledwindow.tv-edit-frame {
+    background-color: #FFFFFF;
+    border: 1px solid rgba(30, 91, 240, 0.35);
+    border-radius: 10px;
+    padding: 2px;
+}
+
+textview.tv-edit-view,
+textview.tv-edit-view text {
+    background-color: #FFFFFF;
+    color: #111111;
+    font-family: "Noto Sans CJK SC", "Inter", "Ubuntu", sans-serif;
+    font-size: 13px;
+    caret-color: #1E5BF0;
+}
+
+.tv-raw-hint {
+    font-size: 11.5px;
+    color: #8E8E93;
+}
+
 .tv-hist-row {
     background-color: #F7F7F8;
     border: 1px solid transparent;
@@ -2377,24 +2398,63 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
 
     GtkWidget* edit_box = nullptr;
     if (!compact) {
-        edit_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        edit_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
         gtk_widget_set_hexpand(edit_box, TRUE);
         gtk_widget_set_no_show_all(edit_box, TRUE);
 
-        GtkWidget* edit_entry = gtk_entry_new();
-        gtk_entry_set_text(GTK_ENTRY(edit_entry), entry.text.c_str());
-        gtk_widget_set_hexpand(edit_entry, TRUE);
-        gtk_style_context_add_class(gtk_widget_get_style_context(edit_entry), "tv-search");
+        // Optional original ASR transcript reference line (when raw_text differs from polished text)
+        if (!entry.raw_text.empty() && entry.raw_text != entry.text) {
+            std::string raw_hint = "原始识别：" + entry.raw_text;
+            GtkWidget* raw_lbl = gtk_label_new(raw_hint.c_str());
+            gtk_widget_set_halign(raw_lbl, GTK_ALIGN_FILL);
+            gtk_label_set_xalign(GTK_LABEL(raw_lbl), 0.0f);
+            gtk_label_set_line_wrap(GTK_LABEL(raw_lbl), TRUE);
+            gtk_label_set_line_wrap_mode(GTK_LABEL(raw_lbl), PANGO_WRAP_WORD_CHAR);
+            gtk_style_context_add_class(gtk_widget_get_style_context(raw_lbl), "tv-raw-hint");
+            gtk_box_pack_start(GTK_BOX(edit_box), raw_lbl, FALSE, TRUE, 0);
+        }
 
-        GtkWidget* save_btn = gtk_button_new_with_label("记住");
-        gtk_style_context_add_class(gtk_widget_get_style_context(save_btn), "tv-btn-blue");
+        GtkWidget* tv_frame = gtk_scrolled_window_new(nullptr, nullptr);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tv_frame), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(tv_frame), GTK_SHADOW_NONE);
+        gtk_widget_set_size_request(tv_frame, -1, 78);
+        gtk_widget_set_hexpand(tv_frame, TRUE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(tv_frame), "tv-edit-frame");
+
+        GtkWidget* edit_view = gtk_text_view_new();
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(edit_view), GTK_WRAP_WORD_CHAR);
+        gtk_text_view_set_left_margin(GTK_TEXT_VIEW(edit_view), 10);
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(edit_view), 10);
+        gtk_text_view_set_top_margin(GTK_TEXT_VIEW(edit_view), 7);
+        gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(edit_view), 7);
+        gtk_text_view_set_pixels_above_lines(GTK_TEXT_VIEW(edit_view), 2);
+        gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(edit_view), 2);
+        gtk_style_context_add_class(gtk_widget_get_style_context(edit_view), "tv-edit-view");
+        gtk_container_add(GTK_CONTAINER(tv_frame), edit_view);
+        gtk_box_pack_start(GTK_BOX(edit_box), tv_frame, FALSE, TRUE, 0);
+
+        GtkWidget* act_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_hexpand(act_row, TRUE);
+
+        GtkWidget* hint_lbl = gtk_label_new("Ctrl+Enter 保存 · Esc 取消");
+        gtk_widget_set_halign(hint_lbl, GTK_ALIGN_START);
+        gtk_widget_set_valign(hint_lbl, GTK_ALIGN_CENTER);
+        gtk_style_context_add_class(gtk_widget_get_style_context(hint_lbl), "tv-raw-hint");
+
+        GtkWidget* repolish_btn = gtk_button_new_with_label("重新润色");
+        gtk_style_context_add_class(gtk_widget_get_style_context(repolish_btn), "tv-btn-secondary");
 
         GtkWidget* cancel_btn = gtk_button_new_with_label("取消");
         gtk_style_context_add_class(gtk_widget_get_style_context(cancel_btn), "tv-btn-secondary");
 
-        gtk_box_pack_start(GTK_BOX(edit_box), edit_entry, TRUE, TRUE, 0);
-        gtk_box_pack_start(GTK_BOX(edit_box), save_btn, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(edit_box), cancel_btn, FALSE, FALSE, 0);
+        GtkWidget* save_btn = gtk_button_new_with_label("保存");
+        gtk_style_context_add_class(gtk_widget_get_style_context(save_btn), "tv-btn-blue");
+
+        gtk_box_pack_start(GTK_BOX(act_row), hint_lbl, TRUE, TRUE, 0);
+        gtk_box_pack_end(GTK_BOX(act_row), save_btn, FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(act_row), cancel_btn, FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(act_row), repolish_btn, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(edit_box), act_row, FALSE, TRUE, 0);
 
         GtkWidget* fix_btn = gtk_button_new_with_label("纠错");
         gtk_style_context_add_class(gtk_widget_get_style_context(fix_btn), "tv-link-btn");
@@ -2403,15 +2463,34 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
             MainWindow* win;
             std::string entry_id;
             std::string orig_text;
+            std::string raw_text;
+            std::string language;
             GtkWidget* text_lbl;
             GtkWidget* edit_box;
-            GtkWidget* edit_entry;
+            GtkWidget* edit_view;
+            GtkWidget* repolish_btn;
             GtkWidget* fix_btn;
         };
-        auto* fctx = new FixCtx{this, entry.id, entry.text, text_lbl, edit_box, edit_entry, fix_btn};
+        auto* fctx = new FixCtx{
+            this, entry.id, entry.text, entry.raw_text, entry.language,
+            text_lbl, edit_box, edit_view, repolish_btn, fix_btn
+        };
         g_object_set_data_full(G_OBJECT(row), "tv-fix-ctx", fctx, +[](gpointer p) {
             delete static_cast<FixCtx*>(p);
         });
+
+        auto get_edit_text = [](GtkWidget* tv) -> std::string {
+            GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+            GtkTextIter start, end;
+            gtk_text_buffer_get_bounds(buf, &start, &end);
+            gchar* txt = gtk_text_buffer_get_text(buf, &start, &end, FALSE);
+            std::string res = txt ? std::string(txt) : std::string();
+            if (txt) g_free(txt);
+            size_t a = res.find_first_not_of(" \t\r\n");
+            if (a == std::string::npos) return "";
+            size_t b = res.find_last_not_of(" \t\r\n");
+            return res.substr(a, b - a + 1);
+        };
 
         auto open_edit = +[](GtkButton*, gpointer d) {
             auto* c = static_cast<FixCtx*>(d);
@@ -2422,24 +2501,28 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
                 if (vadj) saved_y = gtk_adjustment_get_value(vadj);
             }
 
-            gtk_entry_set_text(GTK_ENTRY(c->edit_entry), c->orig_text.c_str());
+            GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->edit_view));
+            gtk_text_buffer_set_text(buf, c->orig_text.c_str(), -1);
             gtk_widget_hide(c->text_lbl);
             gtk_widget_set_no_show_all(c->edit_box, FALSE);
             gtk_widget_show_all(c->edit_box);
 
-            // Defer focus until after GTK allocates edit_entry's real position so
+            // Defer focus until after GTK allocates edit_view's real position so
             // GtkScrolledWindow's focus-vadjustment does not jump back to y=0.
             struct FocusPin {
-                GtkWidget* entry;
+                GtkWidget* view;
                 GtkWidget* sw;
                 double y;
             };
-            auto* pin = new FocusPin{c->edit_entry, sw, saved_y};
+            auto* pin = new FocusPin{c->edit_view, sw, saved_y};
             g_idle_add(+[](gpointer ptr) -> gboolean {
                 std::unique_ptr<FocusPin> p(static_cast<FocusPin*>(ptr));
-                if (GTK_IS_WIDGET(p->entry) && gtk_widget_get_visible(p->entry)) {
-                    gtk_widget_grab_focus(p->entry);
-                    gtk_editable_set_position(GTK_EDITABLE(p->entry), -1);
+                if (GTK_IS_TEXT_VIEW(p->view) && gtk_widget_get_visible(p->view)) {
+                    gtk_widget_grab_focus(p->view);
+                    GtkTextBuffer* b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(p->view));
+                    GtkTextIter end;
+                    gtk_text_buffer_get_end_iter(b, &end);
+                    gtk_text_buffer_place_cursor(b, &end);
                 }
                 if (p->sw && GTK_IS_SCROLLED_WINDOW(p->sw)) {
                     GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p->sw));
@@ -2448,15 +2531,78 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
                 return G_SOURCE_REMOVE;
             }, pin);
         };
+
         auto close_edit = +[](GtkButton*, gpointer d) {
             auto* c = static_cast<FixCtx*>(d);
             gtk_widget_hide(c->edit_box);
             gtk_widget_set_no_show_all(c->edit_box, TRUE);
             gtk_widget_show(c->text_lbl);
         };
+
+        auto on_repolish = +[](GtkButton*, gpointer d) {
+            auto* c = static_cast<FixCtx*>(d);
+            GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->edit_view));
+            GtkTextIter s, e;
+            gtk_text_buffer_get_bounds(buf, &s, &e);
+            gchar* txt = gtk_text_buffer_get_text(buf, &s, &e, FALSE);
+            std::string cur_txt = txt ? std::string(txt) : std::string();
+            if (txt) g_free(txt);
+
+            // Re-polish from raw_text if available and user hasn't modified yet, else from editor text
+            std::string src = (!c->raw_text.empty() && cur_txt == c->orig_text) ? c->raw_text : cur_txt;
+            if (src.empty()) return;
+
+            std::string url;
+            {
+                std::lock_guard<std::mutex> lk(*c->win->cfg_mtx_);
+                url = c->win->cfg_->server_url;
+            }
+            gtk_widget_set_sensitive(c->repolish_btn, FALSE);
+            gtk_button_set_label(GTK_BUTTON(c->repolish_btn), "润色中...");
+            GtkWidget* view_ref = c->edit_view;
+            GtkWidget* btn_ref = c->repolish_btn;
+            MainWindow* win_ref = c->win;
+            g_object_ref(view_ref);
+            g_object_ref(btn_ref);
+
+            std::thread([win_ref, url, src, view_ref, btn_ref]() {
+                std::string polished;
+                bool ok = repolish_text_on_server(url, src, polished);
+                struct Res {
+                    MainWindow* win;
+                    GtkWidget* view;
+                    GtkWidget* btn;
+                    std::string text;
+                    bool ok;
+                };
+                auto* r = new Res{win_ref, view_ref, btn_ref, std::move(polished), ok};
+                g_idle_add(+[](gpointer ptr) -> gboolean {
+                    std::unique_ptr<Res> res(static_cast<Res*>(ptr));
+                    if (res->win->alive_.load()) {
+                        if (GTK_IS_BUTTON(res->btn)) {
+                            gtk_widget_set_sensitive(res->btn, TRUE);
+                            gtk_button_set_label(GTK_BUTTON(res->btn), res->ok ? "重新润色" : "润色失败");
+                        }
+                        if (res->ok && GTK_IS_TEXT_VIEW(res->view)) {
+                            GtkTextBuffer* b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(res->view));
+                            gtk_text_buffer_set_text(b, res->text.c_str(), -1);
+                        }
+                    }
+                    g_object_unref(res->view);
+                    g_object_unref(res->btn);
+                    return G_SOURCE_REMOVE;
+                }, r);
+            }).detach();
+        };
+
         auto commit_edit = +[](GtkWidget*, gpointer d) {
             auto* c = static_cast<FixCtx*>(d);
-            std::string updated = gtk_entry_get_text(GTK_ENTRY(c->edit_entry));
+            GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->edit_view));
+            GtkTextIter start, end;
+            gtk_text_buffer_get_bounds(buf, &start, &end);
+            gchar* txt = gtk_text_buffer_get_text(buf, &start, &end, FALSE);
+            std::string updated = txt ? std::string(txt) : std::string();
+            if (txt) g_free(txt);
             size_t a = updated.find_first_not_of(" \t\r\n");
             if (a == std::string::npos) return;
             size_t b = updated.find_last_not_of(" \t\r\n");
@@ -2479,8 +2625,16 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
             save_history_file(c->win->history_);
             c->win->refresh_home_dynamic();
 
-            // Auto-extract word correction and add to Dictionary
+            // 1. Always save full (raw_text, polished_text, corrected_text) triplet to data/corrections/corrections.jsonl
+            bool saved_ds = false;
+            if (updated != old_txt) {
+                std::string ds_path = append_correction_dataset(c->raw_text, old_txt, updated, c->language);
+                saved_ds = !ds_path.empty();
+            }
+
+            // 2. If it's a clean word/phrase replacement, also auto-add to Dictionary
             std::string wrong, right;
+            bool added_dict = false;
             if (extract_word_correction(old_txt, updated, wrong, right)) {
                 std::string rule = wrong + "=>" + right;
                 auto words = parse_dict_tokens(c->win->persona_cache_.keywords);
@@ -2495,30 +2649,49 @@ GtkWidget* MainWindow::create_history_row(const HistoryEntry& entry, bool compac
                     words.push_back(rule);
                     c->win->save_dictionary_words(words);
                 }
-                std::string tip = "已记住: " + wrong + " → " + right;
+                added_dict = true;
+            }
+
+            if (saved_ds || added_dict) {
+                std::string tip = added_dict ? ("已入词典并存档: " + wrong + " → " + right)
+                                             : "已存入微调数据集";
                 gtk_button_set_label(GTK_BUTTON(c->fix_btn), tip.c_str());
-                g_timeout_add(2600, +[](gpointer btn) -> gboolean {
+                g_timeout_add(2800, +[](gpointer btn) -> gboolean {
                     if (GTK_IS_BUTTON(btn)) gtk_button_set_label(GTK_BUTTON(btn), "纠错");
                     return G_SOURCE_REMOVE;
                 }, c->fix_btn);
             }
         };
+        (void)get_edit_text;
 
         g_signal_connect(G_OBJECT(fix_btn), "clicked", G_CALLBACK(open_edit), fctx);
         g_signal_connect(G_OBJECT(cancel_btn), "clicked", G_CALLBACK(close_edit), fctx);
+        g_signal_connect(G_OBJECT(repolish_btn), "clicked", G_CALLBACK(on_repolish), fctx);
         g_signal_connect(G_OBJECT(save_btn), "clicked", G_CALLBACK(commit_edit), fctx);
-        g_signal_connect(G_OBJECT(edit_entry), "activate", G_CALLBACK(commit_edit), fctx);
-        g_signal_connect(G_OBJECT(edit_entry), "key-press-event",
-                         G_CALLBACK(+[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
-                             if (ev->keyval == GDK_KEY_Escape) {
-                                 auto* c = static_cast<FixCtx*>(d);
-                                 gtk_widget_hide(c->edit_box);
-                                 gtk_widget_set_no_show_all(c->edit_box, TRUE);
-                                 gtk_widget_show(c->text_lbl);
-                                 return TRUE;
-                             }
-                             return FALSE;
-                         }), fctx);
+        struct KeyCtx {
+            FixCtx* fix;
+            GtkWidget* save_btn;
+        };
+        auto* kctx = new KeyCtx{fctx, save_btn};
+        g_object_set_data_full(G_OBJECT(row), "tv-key-ctx", kctx, +[](gpointer p) {
+            delete static_cast<KeyCtx*>(p);
+        });
+        auto on_edit_key = +[](GtkWidget*, GdkEventKey* ev, gpointer d) -> gboolean {
+            auto* kc = static_cast<KeyCtx*>(d);
+            if (ev->keyval == GDK_KEY_Escape) {
+                gtk_widget_hide(kc->fix->edit_box);
+                gtk_widget_set_no_show_all(kc->fix->edit_box, TRUE);
+                gtk_widget_show(kc->fix->text_lbl);
+                return TRUE;
+            }
+            if ((ev->state & GDK_CONTROL_MASK) &&
+                (ev->keyval == GDK_KEY_Return || ev->keyval == GDK_KEY_KP_Enter)) {
+                gtk_button_clicked(GTK_BUTTON(kc->save_btn));
+                return TRUE;
+            }
+            return FALSE;
+        };
+        g_signal_connect(G_OBJECT(edit_view), "key-press-event", G_CALLBACK(on_edit_key), kctx);
 
         GtkWidget* del_btn = gtk_button_new_with_label("删除");
         gtk_style_context_add_class(gtk_widget_get_style_context(del_btn), "tv-link-btn");

@@ -452,6 +452,19 @@ int main(int argc, char** argv) {
         res.set_content(body, "application/json");
     });
 
+    svr.Post("/repolish", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string input = trim(extract_json_string_field(req.body, "text"));
+        std::string active_app = trim(extract_json_string_field(req.body, "app"));
+        if (input.empty()) {
+            res.set_content("{\"text\":\"\"}", "application/json");
+            return;
+        }
+        std::string pre = persona.applyUserReplacements(input);
+        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app);
+        polished = persona.applyUserReplacements(polished);
+        res.set_content("{\"text\":\"" + json_escape(polished) + "\"}", "application/json");
+    });
+
     svr.Post("/transcribe", [&](const httplib::Request& req, httplib::Response& res) {
         if (req.body.size() < 2) {
             res.set_content(

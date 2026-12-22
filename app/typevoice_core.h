@@ -55,6 +55,7 @@ struct HistoryEntry {
     std::string language;
     std::string latency_ms;
     std::string text;
+    std::string raw_text;    // original unpolished ASR transcript (for fine-tuning dataset)
 };
 
 struct AudioDeviceInfo {
@@ -92,6 +93,10 @@ void save_history_file(const std::vector<HistoryEntry>& entries);
 void append_history_file(const HistoryEntry& entry);
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path);
 UsageStats compute_stats(const std::vector<HistoryEntry>& entries);
+std::string append_correction_dataset(const std::string& raw_text,
+                                      const std::string& polished_text,
+                                      const std::string& corrected_text,
+                                      const std::string& language = "");
 
 // Audio device enumeration (PulseAudio + ALSA)
 std::vector<AudioDeviceInfo> list_audio_devices();
@@ -103,7 +108,12 @@ bool post_pcm_to_server(const Config& cfg,
                         std::string& out_text,
                         std::string& out_language,
                         std::string& out_latency_ms,
-                        const std::string& active_app = "");
+                        const std::string& active_app = "",
+                        std::string* out_raw_text = nullptr);
+
+bool repolish_text_on_server(const std::string& transcribe_url,
+                             const std::string& input_text,
+                             std::string& out_polished);
 
 bool fetch_persona(const std::string& transcribe_url, PersonaState& out);
 bool update_persona(const std::string& transcribe_url, const PersonaState& in, PersonaState& out);

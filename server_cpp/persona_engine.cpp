@@ -258,10 +258,23 @@ void PersonaEngine::loadHistoryLocked() {
     std::string line;
     while (std::getline(f, line)) {
         if (line.empty()) continue;
-        // Format: either 6 cols (id\tdate\ttime\tlang\tms\ttext) or legacy 4 cols (time\tlang\tms\ttext)
-        size_t last_tab = line.rfind('\t');
-        if (last_tab == std::string::npos) continue;
-        std::string text = trimStr(line.substr(last_tab + 1));
+        // Format: 7 cols (id\tdate\ttime\tlang\tms\ttext\traw_text), 6 cols, or legacy 4 cols
+        std::vector<size_t> tabs;
+        size_t pos = 0;
+        while (tabs.size() < 6) {
+            size_t t = line.find('\t', pos);
+            if (t == std::string::npos) break;
+            tabs.push_back(t);
+            pos = t + 1;
+        }
+        std::string text;
+        if (tabs.size() >= 6) {
+            text = trimStr(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1));
+        } else if (tabs.size() >= 5) {
+            text = trimStr(line.substr(tabs[4] + 1));
+        } else if (!tabs.empty()) {
+            text = trimStr(line.substr(tabs.back() + 1));
+        }
         if (text.size() >= 6) {
             history_texts_.push_back(text);
             mineKeywordsFromTextLocked(text);

@@ -259,8 +259,8 @@ int main(int argc, char** argv) {
 
         std::string active_app = get_active_app_name();
         std::thread([snap, active_app, pcm = std::move(pcm), &hud, &main_win]() {
-            std::string text, lang, ms;
-            if (!post_pcm_to_server(snap, pcm, text, lang, ms, active_app)) {
+            std::string text, raw_text, lang, ms;
+            if (!post_pcm_to_server(snap, pcm, text, lang, ms, active_app, &raw_text)) {
                 hud.set_state(UiState::Error, "服务未连接");
                 main_win.set_dictation_state(
                     UiState::Error, "服务未连接，请确认 qwen3-asr-server 正在运行");
@@ -283,6 +283,7 @@ int main(int argc, char** argv) {
             entry.language = lang;
             entry.latency_ms = ms;
             entry.text = text;
+            entry.raw_text = raw_text;
             main_win.add_entry_async(entry);
 
             auto* payload = new PastePayload{text, snap.restore_clipboard, snap.no_paste};

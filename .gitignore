@@ -27,6 +27,9 @@ server_cpp/typevoice-server
 *.changes
 *.buildinfo
 
+# Local user correction datasets (private voice records)
+data/corrections/*.jsonl
+
 # Editor / OS
 .vscode/
 .idea/
