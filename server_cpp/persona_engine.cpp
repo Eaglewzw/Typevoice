@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -187,6 +188,32 @@ const char* kCorePolishRules =
     "5. 数字与版本号规范化：将版本号、小数、参数、百分比、时间数量等中文数字转为阿拉伯数字（例：“GPT 六点三”->“GPT 6.3”、“一点七B”->“1.7B”、“百分之八十”->“80%”、“四G显存”->“4G显存”）；但保留中文习惯用语（如“一下、一起、一个、第一”不改）。\n"
     "6. 零扩写：绝不补充没说过的内容、不回答问题、不加解释或引号，只输出整理后的完整句子。";
 
+const char* kStructuredPolishRules = R"prompt(你是语音输入法的中文编辑。把口述改写成可直接发送的 Markdown 需求，只输出说话人的消息，不回答或执行任务。
+先用一句话交代背景和目标，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
+删除口癖和重复，合并分散描述，改口以最终意图为准。保留时间、条件、数量、用途、否定和先后关系。纠正同音误听、技术名词和文件名（如“历史记录员”应为“历史记录页”）。严禁添加原文没有的要求、数据、路径或链接。
+)prompt";
+
+const char* kDocumentExample = R"prompt(原文：GitHub 上的 readme 要写数据集在哪、模型怎么设计的，还要有训练结果。数据集要直接给链接，别跳到别的 M D 文档。最后留个地方以后写实机部署。
+改写：
+请按照以下要求编写 GitHub 的 `README.md`：
+
+1. **数据集**：直接附上数据集的访问链接。
+2. **模型架构**：说明模型的整体架构。
+3. **训练结果**：补充具体的训练结果。
+4. **实机部署（预留）**：在文末预留一个板块，后续更新实机部署情况。
+
+**注意**：请将内容和链接直接放在 README 中，不要使用指向其他 `.md` 文档的跳转链接或文档接口。
+
+)prompt";
+
+const char* kFeatureExample = R"prompt(原文：有些校对不太准，现在校对页只能改单词，我希望能改整段，重新校对，呃，改完把数据留下以后训练校对模型。放在工程下面方便导出。
+改写：
+目前部分校对结果不够准确，我希望扩展校对页的纠错功能，具体需求如下：
+
+1. **整段纠错**：将单词纠错扩展为整段编辑，支持重新校对。
+2. **积累训练数据**：保存纠错前后的对照数据，以人工修正的最终文本为参考，供后续训练校对模型使用。
+3. **本地存储**：将数据集保存在工程目录下的独立子目录中，方便后续导出。)prompt";
+
 const char* kLearnSystemPrompt =
     "你是用户语言风格分析助手。请根据用户的多条真实语音听写历史，提炼用户的个人语言习惯和高频关键词。\n"
     "注意：严禁把口癖、语气词、感叹词、结巴或重复表达当作用户的个人风格。\n"
@@ -195,6 +222,26 @@ const char* kLearnSystemPrompt =
     "KEYWORDS: <用英文逗号分隔的8~15个用户常提到的专有名词、技术词或高频核心词，如 Typevoice, Typeless, Linux, C++, GPU, GUI>";
 
 }  // namespace
+
+bool isStructuredRequest(const std::string& text) {
+    auto has = [&](std::initializer_list<const char*> cues) {
+        return std::any_of(cues.begin(), cues.end(), [&](const char* cue) {
+            return text.find(cue) != std::string::npos;
+        });
+    };
+    if (text.size() < 60 || has({"不要分点", "不用分点", "不要分条", "不要列表", "不要用列表", "不要用 Markdown", "原样输出"})) {
+        return false;
+    }
+    const bool request = has({"请", "帮我", "我想", "我希望", "我需要", "你要", "需求", "要求",
+                              "需要你", "希望能", "要支持", "要加", "要改"});
+    if (!request) return false;
+    if (has({"第一", "第1", "一是"}) && has({"第二", "第2", "二是"})) return true;
+
+    // Unnumbered requests need both a task and a follow-up, not just a long utterance.
+    return text.size() >= 180 &&
+           has({"功能", "支持", "需求", "要求", "修改", "增加", "添加", "实现", "创建", "优化", "改一下", "改几个", "再加"}) &&
+           has({"然后", "另外", "同时", "还有", "还要", "还需要", "最后", "后续", "另一个", "其次"});
+}
 
 PersonaEngine::PersonaEngine() = default;
 
@@ -425,7 +472,8 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
     std::lock_guard<std::mutex> lk(mtx_);
 
     std::ostringstream ss;
-    ss << kCorePolishRules;
+    const bool structured = isStructuredRequest(raw_text);
+    if (!structured) ss << kCorePolishRules;
 
     // 1. Combine user-configured keywords & auto-mined keywords
     std::string auto_kw = buildAutoKeywordsStringLocked();
@@ -450,6 +498,21 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
     if (!style_profile_.empty()) {
         ss << "\n【用户个人语气偏好（仅用于保持自然语气，仍必须彻底删除所有口癖语气词和结巴重复）】\n"
            << style_profile_ << "\n";
+    }
+
+    // The structured prompt already contains format examples. More history can
+    // crowd out the dictation or leak unrelated details into the list.
+    if (structured) {
+        ss << kStructuredPolishRules;
+        // The link restriction in the document example can otherwise get
+        // copied into unrelated feature requests by the small model.
+        if (raw_text.find("链接") != std::string::npos &&
+            (raw_text.find("文档") != std::string::npos ||
+             toLowerAscii(raw_text).find("readme") != std::string::npos)) {
+            ss << kDocumentExample;
+        }
+        ss << kFeatureExample;
+        return ss.str();
     }
 
     // 4. Real-time few-shot similar past utterances from the user

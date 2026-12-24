@@ -53,6 +53,25 @@ std::string sanitize_tsv_field(std::string s) {
     return s;
 }
 
+// U+2028 preserves visual line breaks without splitting a history.tsv row.
+std::string encode_history_text(const std::string& text) {
+    std::string field;
+    for (char c : text) {
+        if (c == '\n') field += "\u2028";
+        else field += (c == '\t' || c == '\r') ? ' ' : c;
+    }
+    return field;
+}
+
+std::string decode_history_text(std::string field) {
+    size_t pos = 0;
+    while ((pos = field.find("\u2028", pos)) != std::string::npos) {
+        field.replace(pos, sizeof("\u2028") - 1, 1, '\n');
+        ++pos;
+    }
+    return field;
+}
+
 std::string config_file_path() {
     const char* home = std::getenv("HOME");
     return home ? (std::string(home) + "/.config/qwen3-typeless/config") : "";
@@ -376,8 +395,8 @@ std::vector<HistoryEntry> load_history_file() {
             e.timestamp = line.substr(tabs[1] + 1, tabs[2] - tabs[1] - 1);
             e.language = line.substr(tabs[2] + 1, tabs[3] - tabs[2] - 1);
             e.latency_ms = line.substr(tabs[3] + 1, tabs[4] - tabs[3] - 1);
-            e.text = line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1);
-            e.raw_text = line.substr(tabs[5] + 1);
+            e.text = decode_history_text(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1));
+            e.raw_text = decode_history_text(line.substr(tabs[5] + 1));
             if (e.id.empty()) e.id = "entry-" + std::to_string(++legacy_idx);
             items.push_back(std::move(e));
         } else if (tabs.size() >= 5) {
@@ -418,8 +437,8 @@ void save_history_file(const std::vector<HistoryEntry>& entries) {
           << sanitize_tsv_field(e.timestamp) << '\t'
           << sanitize_tsv_field(e.language) << '\t'
           << sanitize_tsv_field(e.latency_ms) << '\t'
-          << sanitize_tsv_field(e.text) << '\t'
-          << sanitize_tsv_field(e.raw_text) << '\n';
+          << encode_history_text(e.text) << '\t'
+          << encode_history_text(e.raw_text) << '\n';
     }
 }
 
@@ -434,8 +453,8 @@ void append_history_file(const HistoryEntry& entry) {
       << sanitize_tsv_field(entry.timestamp) << '\t'
       << sanitize_tsv_field(entry.language) << '\t'
       << sanitize_tsv_field(entry.latency_ms) << '\t'
-      << sanitize_tsv_field(entry.text) << '\t'
-      << sanitize_tsv_field(entry.raw_text) << '\n';
+      << encode_history_text(entry.text) << '\t'
+      << encode_history_text(entry.raw_text) << '\n';
 }
 
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path) {

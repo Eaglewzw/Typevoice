@@ -9,6 +9,9 @@
 
 namespace typevoice {
 
+// Keep conversational dictation on the lightweight proofreading path.
+bool isStructuredRequest(const std::string& text);
+
 struct PersonaSnapshot {
     bool auto_learn = true;
     std::string keywords;        // User-edited keywords & mappings (comma/newline separated)

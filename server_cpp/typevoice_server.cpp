@@ -150,7 +150,7 @@ std::string strip_think_tags(const std::string& s) {
 std::string call_local_llm(const std::string& polish_host, int polish_port,
                            const std::string& sys_prompt,
                            const std::string& user_prompt,
-                           int max_tokens = 512) {
+                           int max_tokens = 512, bool structured = false) {
     if (polish_host.empty() || polish_port <= 0) {
         return "";
     }
@@ -160,8 +160,8 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     cli.set_read_timeout(12, 0);
 
     std::string payload =
-        "{\"model\":\"qwen3-1.7b\","
-        "\"temperature\":0.1,"
+        std::string("{\"model\":\"qwen3-1.7b\",") +
+        (structured ? "\"temperature\":0," : "\"temperature\":0.1,") +
         "\"top_p\":0.8,"
         "\"max_tokens\":" + std::to_string(max_tokens) + ","
         "\"chat_template_kwargs\":{\"enable_thinking\":false},"
@@ -174,6 +174,8 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     if (!res || res->status != 200) {
         return "";
     }
+    // Do not paste a partial list if the model ran out of tokens.
+    if (extract_json_string_field(res->body, "finish_reason") == "length") return "";
     return strip_think_tags(extract_openai_content(res->body));
 }
 
@@ -185,8 +187,21 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         return raw_text;
     }
 
+    const bool structured = typevoice::isStructuredRequest(raw_text);
     std::string sys_prompt = persona.buildSystemPrompt(raw_text, active_app);
-    std::string cleaned = call_local_llm(polish_host, polish_port, sys_prompt, raw_text + " /no_think", 512);
+    std::string input = raw_text;
+    if (structured) {
+        // Only disambiguate this ASR homophone in a UI correction request.
+        if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
+            size_t pos = 0;
+            while ((pos = input.find("历史记录员", pos)) != std::string::npos) {
+                input.replace(pos, sizeof("历史记录员") - 1, "历史记录页");
+                pos += sizeof("历史记录页") - 1;
+            }
+        }
+        input = "原文：" + input + "\n改写：";
+    }
+    std::string cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", 512, structured);
     // Safety guard against empty or runaway expansion
     if (cleaned.empty() || cleaned.size() > raw_text.size() * 2 + 64) {
         return raw_text;
@@ -518,7 +533,7 @@ int main(int argc, char** argv) {
         }
 
         std::string raw_text;
-        std::string final_text;
+        std::vector<std::string> pieces;
         std::string lang;
 
         for (const auto& ch : chunks) {
@@ -541,12 +556,23 @@ int main(int argc, char** argv) {
             if (chunk_raw.empty()) continue;
             append_chunk_text(raw_text, chunk_raw);
 
-            std::string chunk_pre = persona.applyUserReplacements(chunk_raw);
-            std::string chunk_final = do_polish
-                ? polish_with_local_llm(polish_host, polish_port, persona, chunk_pre, active_app)
-                : chunk_pre;
-            chunk_final = persona.applyUserReplacements(chunk_final);
-            append_chunk_text(final_text, chunk_final);
+            pieces.push_back(std::move(chunk_raw));
+        }
+
+        // VAD boundaries often separate an instruction from its correction.
+        // Keep ordinary dictation and texts too long for a 512-token reply chunked.
+        constexpr size_t kMaxJoinedBytes = 1350;
+        if (do_polish && pieces.size() > 1 && raw_text.size() <= kMaxJoinedBytes &&
+            typevoice::isStructuredRequest(raw_text)) {
+            pieces = {raw_text};
+        }
+        std::string final_text;
+        for (const auto& piece : pieces) {
+            std::string text = persona.applyUserReplacements(piece);
+            if (do_polish) {
+                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app);
+            }
+            append_chunk_text(final_text, persona.applyUserReplacements(text));
         }
 
         // Continuously learn from user's utterances in the background
