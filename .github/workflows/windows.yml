@@ -16,9 +16,3 @@ jobs:
         run: ./packaging/build_windows.ps1
       - name: Test
         run: ctest --test-dir build/windows -C Release --output-on-failure
-      - name: Upload Windows binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: Typevoice-windows-x64
-          path: dist/windows-x64/
-          if-no-files-found: error
