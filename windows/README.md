@@ -1,75 +1,198 @@
 # Typevoice for Windows
 
-适用于 Windows 10 1903 及以上版本和 Windows 11 的 x64 电脑。需要支持 AVX2、BMI2、FMA 和 F16C 的处理器，以及 Microsoft Edge WebView2 运行时。llama.cpp 需要 Microsoft Visual C++ 2015–2022 x64 运行库。GPU 构建优先使用 Vulkan。C++ 与 GGML 负责本地识别，录音、热键、浮窗和模型推理均无需 Python 或 WSL。
+| 你现在有 | 从这里开始 |
+| --- | --- |
+| GitHub 仓库地址 | [准备环境](#准备环境) → [编译](#编译) → [安装与更新](#安装与更新) |
+| 本地安装包或完整的程序目录 | [安装与更新](#安装与更新) → [下载模型](#下载模型) |
+| 已经能转写的 Windows 版 | [补装润色模型](#下载模型) → [GPU 加速](#gpu-加速) → [自动润色](#自动润色) |
+| 想检查实际效果 | [首次听写](#首次听写) · [测试与命令行转写](#测试与命令行转写) · [常见问题](#常见问题) |
 
-## 安装与首次运行
+本指南适用于 `feat/windows-native`。Windows 客户端使用 C++、WinMM、WebView2、qwen3-asr.cpp 和 llama.cpp，无需 Python 或 WSL。[Linux 版指南](https://github.com/Eaglewzw/Typevoice/blob/main/GUIDE.md)在主分支。
 
-1. 运行 `Typevoice-Setup-x64.exe`。安装程序只为当前用户添加应用和开始菜单快捷方式，不需要管理员权限。便携版请完整解压，保留所有 EXE、WebView2Loader.dll、样例文件和 `llama` 子目录。
-2. 首次安装请在 PowerShell 中执行以下命令。脚本分别下载约 2.50 GB 的 [Qwen3-ASR-1.7B Q4_1](https://huggingface.co/Jaffe2718/Qwen3-ASR-GGUF) 识别模型和 1.83 GB 的 [Qwen3-1.7B Q8_0](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) 润色模型，校验 SHA-256 并复用已有文件。中断后重新执行可续传。已有识别模型时可在命令末尾加 `-Component Polish`。
+## 准备环境
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Typevoice\download_model.ps1"
-```
+**运行程序**需要 Windows 10 1903 或更高版本的 x64 系统，处理器支持 AVX2、BMI2、FMA 和 F16C。桌面界面需要 Microsoft Edge WebView2 运行时，内置 llama.cpp 需要 Microsoft Visual C++ 2015–2022 x64 运行库。使用 GPU 时，请安装支持 Vulkan 的显卡驱动。
 
-3. 从开始菜单打开 **Typevoice**，等待“本地引擎就绪”。点击 **测试中文样例**，应看到与“甚至出现交易几乎停滞的情况。”相近的文字。侧栏显示 “Qwen3-1.7B · GPU · 润色” 时，本地 GPU 润色服务已就绪。模型就绪后可离线运行。
+**从源码编译**还需 Git、PowerShell 5.1 或更高版本、`curl.exe`、CMake 3.21+，以及下列一套 C++20 工具链。两种方式都能构建 CPU 版。
 
-识别模型搜索顺序为环境变量 `QWEN3_ASR_MODEL` 指定的文件、`%LOCALAPPDATA%\Typevoice\models`、程序同目录的 `models`。设置该变量后需重启客户端。目录内依次查找 `qwen3-asr-1.7b-f16.gguf`、`qwen3-asr-1.7b-q4_1.gguf`、`qwen3-asr-0.6b-q8_0.gguf`。使用与 qwen3-asr.cpp 兼容的权重。
+| 工具链 | 需要准备 | 构建 GPU 版时 |
+| --- | --- | --- |
+| MinGW-w64 | 64 位 GCC、G++ 和 Ninja，均加入 `PATH` | 脚本下载并校验 Vulkan 编译工具，CMake 需能解压 zstd |
+| Visual Studio 2022 | 工作负载“使用 C++ 的桌面开发”和 Windows SDK | 安装 x64 Vulkan SDK，重新打开 PowerShell，确认 `$env:VULKAN_SDK` 指向 SDK 目录 |
 
-## 听写
+首次构建需要联网获取固定版本的 qwen3-asr.cpp、ggml、WebView2 SDK 及 llama.cpp b13718 运行时。首次下载两份模型另需约 4.33 GB 磁盘空间。仅运行现有程序无需安装编译器或 Vulkan SDK。
 
-- 在记事本中放好光标。默认轻按 **右 Alt** 开始，再按一次结束。若选了 **按住说话**，请按住右 Alt 说话，松开识别。按 **Esc** 取消录音。偏好设置可选择左 Alt、右 Alt 或任意一侧。使用 AltGr 键盘布局时，右 Alt 可能同时触发 Ctrl，建议选择左 Alt。
-- 默认仅在录音期间显示 88 × 34 的白色胶囊，红点旁的七根音量条随声音变化。再次轻按 Alt 或按 Esc 时立即隐藏，识别和润色在后台完成。主窗口收到托盘后仍能使用。需要常驻按钮时，可在偏好设置中开启“常驻悬浮窗”。
-- 快捷键录音默认使用 Unicode 键盘输入，保留原剪贴板。为避免在聊天或终端中触发回车，多行文本使用 Unicode 行分隔符 U+2028。若应用不支持该字符，或听写中切换窗口、焦点或按住修饰键，请在主窗口复制结果。某些游戏、管理员权限程序和自绘输入框可能忽略模拟输入。
-- 主窗口的录音按钮、中文样例和 WAV 文件只在窗口显示结果。录音和文件均限制为 0.2 至 180 秒。WAV 支持 16 位 PCM、单声道或双声道、8 至 96 kHz。
-- 在 **偏好设置 → 录音设备** 或托盘右键菜单中切换麦克风，插拔后点击 **刷新设备** 重新选择。如录音失败，请检查 Windows 麦克风隐私设置中的桌面应用访问权限。热键冲突时可换键。
-- 点击关闭按钮会收到托盘。左键托盘图标恢复窗口，右键选择 **退出** 结束客户端和它启动的识别、润色进程。
+## 编译
 
-## 自动润色
-
-默认开启 **偏好设置 → 自动润色**。识别后，Typevoice 使用与 Linux 相同的提示词、词典和场景规则，通过 llama.cpp 清理口头语、重复和自我纠正，只输入最终结果。例如说“嗯，那个，我我明天上午九点，不对，明天下午三点开会”，可得到“明天下午三点开会。”
-
-每条新记录都会标明润色状态。文字有变化时，可展开 **查看识别原文** 核对人名、数字等关键信息。极短文本会跳过润色。模型缺失、服务未就绪、请求超时或返回空文本时，保留相应的识别结果。请在偏好设置中检查状态，补全权重后点击 **重启服务**。
-
-默认从数据目录和程序目录的 `models` 子目录依次查找 `Qwen3-1.7B-Q8_0.gguf`，也可用 `TYPEVOICE_POLISH_MODEL` 指定兼容模型的完整路径。若已有兼容的本机 OpenAI 接口，可设置 `TYPEVOICE_POLISH_PORT` 指向该端口，值为 0 时禁用润色。更改环境变量后需要重启客户端。
-
-## GPU 加速
-
-在 **偏好设置 → GPU 加速** 中查看当前后端和显卡名称。GPU 版会启动同目录下的 `typevoice-server-vulkan.exe`，通过 GGML 的 Vulkan 后端把模型权重和计算放到支持的 GPU。内置 `llama\llama-server.exe` 使用 Vulkan0 卸载润色模型。启动时两个引擎并行预热，耗时与显卡、驱动有关，预热内容不会进入历史。驱动需提供 Vulkan 运行库。GPU 识别服务不可用、退出或超时，客户端会尝试启动 CPU 服务。关闭 GPU 加速后两个模型都使用 CPU。若界面显示 CPU，请检查驱动、加速开关和 GPU 版服务端是否齐全。
-
-## 存储与服务
-
-Windows 客户端使用 WinMM 录音、WinHTTP 连接自带的 GPU 或 CPU 服务，服务只监听本机回环地址的动态端口。服务端与 Linux 共享语音识别、长音频分段、中文数字规范化和词典逻辑。内置 llama.cpp 以离线模式运行，使用每次启动生成的访问密钥。词典页可以保存专有名词及“误识别 → 正确写法”的替换规则。安装包包含 llama.cpp 运行时，两份模型权重由下载脚本单独安装。
-
-录音在内存中处理。识别结果和原始文本以明文存入 `%LOCALAPPDATA%\Typevoice\history.tsv`，界面可查看最近 500 条。设置和词典分别在同目录的 `settings.ini` 和 `persona`。卸载会保留模型及个人数据。
-
-## 源码构建
-
-在仓库根目录运行。需 Git、CMake 3.21+，以及 Visual Studio 2022 的“使用 C++ 的桌面开发”组件和 Windows SDK，或带 Ninja 的 x64 MinGW-w64。脚本获取指定版本的 WebView2 SDK、qwen3-asr.cpp、ggml 和 llama.cpp b13718 Windows x64 运行时，遇到不同版本的本地检出会停止。更换编译器时请使用新的构建目录或干净的工作树。
+打开 PowerShell，将 Windows 分支克隆到独立目录。已有该分支源码时，进入仓库根目录即可。后续以 `.\packaging` 或 `.\dist` 开头的命令都从这里运行。
 
 ```powershell
-# x64 MinGW-w64 + Ninja，自动下载并校验项目内的 Vulkan 编译工具
-.\packaging\build_windows.ps1 -MinGW -Vulkan
-
-# 或使用 Visual Studio 2022，需先安装 x64 Vulkan SDK 并配置 VULKAN_SDK
-.\packaging\build_windows.ps1 -Vulkan
+git clone --branch feat/windows-native --single-branch https://github.com/Eaglewzw/Typevoice.git Typevoice-Windows
+Set-Location .\Typevoice-Windows
+git branch --show-current
+cmake --version
 ```
 
-省略 `-Vulkan` 可仅构建 CPU 版。GPU 构建同时保留 CPU 版作为后备。构建产物在 `dist\windows-x64`。以下步骤分别执行单元测试、获取模型、验证真实音频转写和制作安装包。
+**任选一种构建方式**。下列命令中的 `-ExecutionPolicy Bypass` 只对本次 PowerShell 进程生效。
+
+### MinGW-w64 和 Vulkan
+
+```powershell
+gcc.exe -dumpmachine
+g++.exe -dumpmachine
+ninja --version
+```
+
+前两行结果都应以 `x86_64-w64-mingw32` 开头。若显示 `i686`，先将 64 位工具链的 `bin` 目录移到 `PATH` 前面。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -MinGW -Vulkan
+```
+
+### Visual Studio 2022 和 Vulkan
+
+```powershell
+$env:VULKAN_SDK
+Test-Path "$env:VULKAN_SDK\Bin\glslc.exe"
+```
+
+确认第二条命令返回 `True`，再运行构建。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -Vulkan
+```
+
+### 仅用 CPU
+
+从所选构建命令中去掉 `-Vulkan` 即可。MinGW-w64 需保留 `-MinGW`，Visual Studio 2022 无需额外参数。CPU 版也能使用本地润色。
+
+### 检查构建结果
 
 ```powershell
 ctest --test-dir build/windows -C Release --output-on-failure
-.\packaging\download_model.ps1
-.\packaging\windows\test_transcription.ps1
-# 需要系统安装简体中文 SAPI 桌面语音，对比同一音频开启与关闭润色的输出
-.\packaging\windows\test_polish.ps1
-.\packaging\windows\build_installer.ps1 -DownloadNSIS
+Get-ChildItem .\dist\windows-x64
 ```
 
-已有 NSIS 时，可用 `-MakeNSIS 'C:\path\to\makensis.exe'` 指定编译器。安装包输出为 `dist\Typevoice-Setup-x64.exe`。GitHub Actions 的 Windows 任务会编译并运行无需权重的测试。
+三项测试无需模型。最终程序在 `dist\windows-x64`，该目录包含桌面应用、CPU 识别服务、WebView2 加载器、样例、下载脚本和 `llama` 子目录。GPU 构建还会生成 `typevoice-server-vulkan.exe`。请从这个目录启动程序，避免漏掉运行时文件。
 
-## 命令行转写
+## 安装与更新
 
-`typevoice.exe --transcribe input.wav output.txt` 生成 UTF-8 文本，不自动输入或追加历史。输出文件必须不存在。PowerShell 调用图形程序可使用以下写法等待完成。
+**直接运行**。先[下载模型](#下载模型)，再执行 `Start-Process .\dist\windows-x64\typevoice.exe`。复制到另一台电脑时需要整个 `windows-x64` 目录，并在目标电脑上另行准备模型。
+
+**制作安装包**。构建成功后在仓库根目录运行以下命令。`-DownloadNSIS` 会下载并校验 NSIS 3.13。已有 NSIS 时，可将该参数换成 `-MakeNSIS 'C:\Program Files (x86)\NSIS\makensis.exe'`，路径按实际位置填写。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\build_installer.ps1 -DownloadNSIS
+Start-Process .\dist\Typevoice-Setup-x64.exe -Wait
+```
+
+**安装或升级**。已有 `Typevoice-Setup-x64.exe` 时直接双击即可。升级前右键托盘图标选择 **退出**，关闭主窗口只会将应用收到托盘。程序安装到 `%LOCALAPPDATA%\Programs\Typevoice`，为当前用户添加开始菜单快捷方式，无需管理员权限。安装包不含模型。升级和卸载都会保留用户数据与模型。
+
+## 下载模型
+
+| 用途 | 权重文件 | 约占空间 | 何时需要 |
+| --- | --- | --- | --- |
+| [Qwen3-ASR 语音识别](https://huggingface.co/Jaffe2718/Qwen3-ASR-GGUF) | `qwen3-asr-1.7b-q4_1.gguf` | 2.50 GB | 所有听写和音频转写 |
+| [Qwen3 语言润色](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) | `Qwen3-1.7B-Q8_0.gguf` | 1.83 GB | 内置 llama.cpp 自动润色 |
+
+在同一个 PowerShell 窗口中，先按安装方式选择一行设置 `$scriptPath`，再运行下面的下载命令。
+
+| 使用方式 | 设置脚本路径 |
+| --- | --- |
+| 开始菜单安装版 | `$scriptPath = "$env:LOCALAPPDATA\Programs\Typevoice\download_model.ps1"` |
+| 源码版，当前目录为仓库根目录 | `$scriptPath = ".\packaging\download_model.ps1"` |
+| 便携版，当前目录为程序目录 | `$scriptPath = ".\download_model.ps1"` |
+
+首次使用运行第一条即可。只缺一份模型时，选择对应的单独下载命令。
+
+```powershell
+# 下载并校验两个模型
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Component Both
+
+# 只下载识别模型
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Component Asr
+
+# 已有识别模型，只补装润色模型
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Component Polish
+```
+
+脚本默认写入 `%LOCALAPPDATA%\Typevoice\models`，通过 SHA-256 校验后才会将 `.part` 文件改为正式文件名。中断后重新运行同一条命令即可续传。已有同名文件会先校验，校验通过后直接复用。下载完成后启动 Typevoice，或在 **偏好设置 → 本地模型服务** 点击 **重启服务**。仅下载识别模型时可关闭 **自动润色**。
+
+### 自定义模型目录
+
+默认先查找用户数据目录的 `models`，再查找程序旁的 `models`。识别模型在每个目录中依次查找 `qwen3-asr-1.7b-f16.gguf`、`qwen3-asr-1.7b-q4_1.gguf` 和 `qwen3-asr-0.6b-q8_0.gguf`。
+
+`-ModelDirectory` 只改变下载位置。使用其他位置时，先从托盘退出应用，再在同一 PowerShell 窗口中指定模型完整路径并启动。下面以安装版和 D 盘为例，变量只对该窗口及其启动的进程生效。
+
+```powershell
+$program = "$env:LOCALAPPDATA\Programs\Typevoice"
+$models = "D:\Typevoice\models"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$program\download_model.ps1" -ModelDirectory $models
+$env:QWEN3_ASR_MODEL = "$models\qwen3-asr-1.7b-q4_1.gguf"
+$env:TYPEVOICE_POLISH_MODEL = "$models\Qwen3-1.7B-Q8_0.gguf"
+Start-Process "$program\typevoice.exe"
+```
+
+## GPU 加速
+
+1. 启动 **Typevoice**，进入 **偏好设置 → GPU 加速**，打开开关。默认优先使用 GPU。切换模式会自动重启服务。
+2. 等待“本地引擎就绪”。首次启动时识别和润色服务会并行预热，预热内容不会写入历史。
+3. 在设置中查看显卡名称，再分别核对侧栏的两行状态。
+
+| 侧栏显示 | 含义 |
+| --- | --- |
+| **Qwen3-ASR · GPU · Vulkan** | 语音识别服务已使用 Vulkan |
+| **Qwen3-1.7B · GPU · 润色** | 内置 llama.cpp 的 GPU 润色服务已就绪 |
+| **CPU** | 对应模型正在使用处理器。关闭 GPU 加速后，两个内置模型均使用 CPU |
+| **润色未就绪** | 即使语音识别可用，当前也可能只输出识别文本 |
+
+GPU 识别服务启动失败或退出时，客户端会尝试启动 CPU 服务。内置 llama.cpp 使用 `Vulkan0`。如需检查驱动能否枚举显卡，进入 `typevoice.exe` 所在目录运行以下命令。能列出显卡说明 llama.cpp 能识别设备，实际运行状态以侧栏为准。
+
+```powershell
+.\llama\llama-server.exe --list-devices
+```
+
+## 自动润色
+
+在 **偏好设置 → 自动润色** 打开开关，等待服务重启。此功能默认开启。Typevoice 会自动启动 `llama\llama-server.exe`，通过本机回环地址处理识别文本，无需手动启动模型服务或提供云端 API 密钥。
+
+语音识别完成后，程序应用词典规则，使用与 Linux 版共享的提示词和场景规则处理口头语、重复及自我纠正，最后再将结果输入原来的输入框。可在 **词典** 添加专有名词或设置替换规则。
+
+| 示例 | 内容 |
+| --- | --- |
+| 识别原文 | 嗯，那个，我我明天上午九点，不对，明天下午三点开会。 |
+| 一次测试的润色结果 | 明天下午三点开会。 |
+
+在 **历史记录** 中查看每条结果的状态。**已润色** 表示模型已返回可用结果，文字可能与原文相同。文字有变化时，可展开 **查看识别原文** 核对人名、时间和数字。极短文本会跳过润色。长录音可能分段处理，某段超时或返回空内容时会保留该段识别结果。
+
+如果只需要语音识别，可关闭 **自动润色**。已有兼容服务的用户也可在启动前设置 `TYPEVOICE_POLISH_PORT`，程序会改用本机指定端口上的 `/v1/chat/completions`。值为 `0` 会禁用润色。要恢复内置服务，请移除该变量并完全退出后重启程序。
+
+## 首次听写
+
+1. 等待引擎就绪，在首页点击 **测试中文样例**。预期结果类似“甚至出现交易几乎停滞的情况。”样例和导入的 WAV 只在应用内显示结果。
+2. 在 **偏好设置 → 录音设备** 选择麦克风。确认首页的 **自动输入到光标处** 已开启，然后在记事本中放好光标。
+3. 轻按一次 **右 Alt**，出现带红点和七根音量条的小窗后开始说话。再按一次结束，小窗立即消失。等待识别和润色完成，期间保持原输入框的焦点。按 **Esc** 可取消录音。
+4. 在 **历史记录** 核对结果。如果遇到目标应用拦截模拟输入，可从这里复制文字。
+
+默认小窗仅在录音时出现，白色胶囊为 88 × 34 逻辑像素。**偏好设置** 中可开启常驻悬浮窗，改用左 Alt 或左右 Alt 均可，也可将触发方式切换为 **按住说话**。
+
+快捷键输入保留原剪贴板。多行结果通过 Unicode 行分隔符 U+2028 输入，避免触发聊天窗口的发送键。录音在内存中处理。识别原文和最终文本以明文存入 `%LOCALAPPDATA%\Typevoice\history.tsv`，界面显示最近 500 条。设置和词典分别位于同一目录的 `settings.ini` 和 `persona`。
+
+## 测试与命令行转写
+
+下列测试从仓库根目录运行，默认使用 `dist\windows-x64` 中的程序。两项测试均不打开麦克风，也不向当前窗口输入文字。
+
+```powershell
+# 使用项目附带的中文 WAV 检查转写
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\test_transcription.ps1
+
+# 使用 Windows 简体中文 SAPI 桌面语音合成一句含自我纠正的话，对比开关润色的结果
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\test_polish.ps1
+```
+
+验证安装版时，在测试命令末尾加 `-ProgramDirectory "$env:LOCALAPPDATA\Programs\Typevoice"`。润色测试需要两份模型和简体中文 SAPI 桌面语音。
+
+命令行模式将结果写入新的 UTF-8 文本文件，不自动上屏或追加听写历史。输入支持 16 位 PCM WAV、单声道或双声道、8 至 96 kHz。录音和文件时长范围均为 0.2 至 180 秒。
 
 ```powershell
 & .\dist\windows-x64\typevoice.exe --transcribe .\assets\samples\asr_zh.wav .\result.txt | Out-Null
@@ -77,3 +200,14 @@ $LASTEXITCODE
 ```
 
 退出码 0 表示成功，1 表示服务或模型启动失败，2 表示音频无效，3 表示识别失败或无语音，4 表示输出文件已存在或写入失败，5 表示参数错误，6 表示界面或 COM 初始化失败。
+
+## 常见问题
+
+| 现象 | 排查步骤 |
+| --- | --- |
+| 切换编译器后 CMake 报错，或引擎版本不符 | 在新目录重新克隆 Windows 分支并构建，保留旧工作树和本地改动。脚本会核对 qwen3-asr.cpp 和 ggml 版本 |
+| 下载中断或校验失败 | 重新执行相同的下载命令。若已有正式文件校验失败，先将该文件移到备份目录，再重新下载 |
+| GPU 开关已开，侧栏仍显示 CPU | 检查是否使用 `-Vulkan` 构建、程序旁是否有 `typevoice-server-vulkan.exe`，再检查显卡驱动、可用显存和设备列表 |
+| 能转写但没有润色 | 检查自动润色开关、润色权重、`llama` 子目录、Visual C++ x64 运行库和 `TYPEVOICE_POLISH_PORT`。补齐文件后重启服务 |
+| 样例正常，按键录音没有声音 | 检查 Windows 麦克风隐私设置是否允许桌面应用访问。重新插拔后点击 **刷新设备** 并选择麦克风 |
+| 右 Alt 无响应或输入框没有文字 | AltGr 键盘可改用左 Alt。检查自动输入开关，松开修饰键并保持输入框焦点。先用普通权限的记事本测试，部分管理员权限程序和自绘输入框会拦截模拟输入 |
