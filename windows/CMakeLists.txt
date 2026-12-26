@@ -25,12 +25,21 @@ endif()
 add_subdirectory("${ENGINE}/ggml" ggml EXCLUDE_FROM_ALL)
 
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+set(encoder_loader "${ENGINE}/src/gguf_loader.cpp")
+set(decoder_loader "${ENGINE}/src/text_decoder.cpp")
+if(GGML_VULKAN)
+    # The pinned upstream loaders keep a read-only mapping even after copying
+    # every weight to a device buffer. Patch only the Windows Vulkan build.
+    include(vram_loaders.cmake)
+    typevoice_vram_loader(encoder_loader model)
+    typevoice_vram_loader(decoder_loader model_)
+endif()
 add_library(asr STATIC
     "${ENGINE}/src/qwen3_asr.cpp"
     "${ENGINE}/src/audio_encoder.cpp"
-    "${ENGINE}/src/gguf_loader.cpp"
+    "${encoder_loader}"
     "${ENGINE}/src/mel_spectrogram.cpp"
-    "${ENGINE}/src/text_decoder.cpp")
+    "${decoder_loader}")
 target_include_directories(asr PUBLIC "${ENGINE}/include" "${ENGINE}/src" PRIVATE "${ENGINE}/ggml/src")
 target_link_libraries(asr PUBLIC ggml)
 
@@ -38,10 +47,10 @@ include_directories("${ENGINE}/third_party")
 add_executable(typevoice-server ../server_cpp/typevoice_server.cpp ../server_cpp/persona_engine.cpp)
 target_link_libraries(typevoice-server PRIVATE asr ws2_32 iphlpapi)
 
-add_executable(typevoice WIN32 desktop.cpp service.cpp recorder.cpp wav.cpp typevoice.rc)
+add_executable(typevoice WIN32 desktop.cpp service.cpp resource_monitor.cpp recorder.cpp wav.cpp typevoice.rc)
 target_compile_definitions(typevoice PRIVATE UNICODE _UNICODE)
 target_include_directories(typevoice PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(typevoice PRIVATE winmm winhttp shell32 comdlg32)
+target_link_libraries(typevoice PRIVATE winmm winhttp shell32 comdlg32 pdh psapi)
 if(MINGW)
     target_compile_definitions(typevoice PRIVATE EMBED_MANIFEST)
     target_link_options(typevoice PRIVATE -municode)

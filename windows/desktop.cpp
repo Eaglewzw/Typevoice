@@ -11,6 +11,7 @@
 #include "../common/history_text.h"
 #include "recorder.h"
 #include "resource.h"
+#include "resource_monitor.h"
 #include "server_ready.h"
 #include "service.h"
 #include "wav.h"
@@ -21,6 +22,7 @@
 #include <shellapi.h>
 #include <deque>
 #include <fstream>
+#include <future>
 #include <thread>
 
 namespace {
@@ -183,6 +185,8 @@ class Desktop {
     std::string previewId, previewResponse;
     ULONGLONG started = 0;
     std::thread worker;
+    std::future<ModelUsage> usage;
+    ULONGLONG lastSample = 0;
     Transcript result;
     std::wstring status;
     std::string backend, deviceName, keywords, polishBackend;
@@ -428,6 +432,11 @@ class Desktop {
     }
 
     void tick() {
+        if (usage.valid() && usage.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto result = usage.get();
+            if (result.asr.pid == service.asr_pid() && result.polish.pid == service.polish_pid())
+                web.send(result.json());
+        }
         const auto elapsed = GetTickCount64() - started;
         if (!batch()) hud.tick(mic.rms());
         if (state == State::Offline || state == State::Processing) return;
@@ -577,6 +586,13 @@ class Desktop {
             pageReady = true;
             sync();
             load_history();
+        } else if (cmd == L"resources") {
+            const auto now = GetTickCount64();
+            if (!usage.valid() && IsWindowVisible(win) && !IsIconic(win) && now - lastSample >= 1000) {
+                lastSample = now;
+                // PDH initialization may block. Do not run it on the hotkey or inference thread.
+                usage = std::async(std::launch::async, sample_models, service.asr_pid(), service.polish_pid());
+            }
         } else if (cmd == L"toggle") toggle();
         else if (cmd == L"cancel") stop(true);
         else if (cmd == L"tray") hide();

@@ -26,6 +26,8 @@ public:
     std::string polish_backend() const { return polish_backend_; }
     std::string polish_model() const { return polish_model_; }
     bool gpu_process() const { return gpu_process_; }
+    DWORD asr_pid() const { return running() ? GetProcessId(process_) : 0; }
+    DWORD polish_pid() const { return polisher_ && !polish_exited() ? GetProcessId(polisher_) : 0; }
     std::string metadata(const wchar_t* path, const std::string& payload = {}) const;
     bool running() const;
     bool ready(DWORD sender, int port);

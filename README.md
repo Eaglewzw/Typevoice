@@ -34,5 +34,5 @@
 </p>
 
 <p align="center">
-  <a href="windows/README.md#gpu-加速">GPU 加速</a> · <a href="windows/README.md#自动润色">自动润色</a> · <a href="windows/README.md#纠错和个人记忆">个人纠错记忆</a> · <a href="windows/README.md#录音提示音">录音提示音</a> · <a href="windows/README.md#常见问题">常见问题</a> · <a href="https://github.com/Eaglewzw/Typevoice/tree/main">Linux 版</a>
+  <a href="windows/README.md#gpu-加速">GPU 加速</a> · <a href="windows/README.md#资源监控与内存优化">资源监控与内存优化</a> · <a href="windows/README.md#自动润色">自动润色</a> · <a href="windows/README.md#纠错和个人记忆">个人纠错记忆</a> · <a href="windows/README.md#录音提示音">录音提示音</a> · <a href="windows/README.md#常见问题">常见问题</a> · <a href="https://github.com/Eaglewzw/Typevoice/tree/main">Linux 版</a>
 </p>

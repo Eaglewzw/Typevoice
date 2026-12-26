@@ -120,9 +120,15 @@ std::wstring Service::launch_polisher(bool enabled) {
     std::wstring args = L"--host 127.0.0.1 --port 0 --offline --no-ui --no-slots --alias qwen3-4b "
                         L"--ctx-size 8192 --parallel 1 --reasoning off --reasoning-budget 0 --fit off ";
     args += gpu_process_ ? L"--device Vulkan0 --gpu-layers 99" : L"--device none --gpu-layers 0";
+    const bool qwen4b = model.filename() == L"Qwen3-4B-Q8_0.gguf";
+    // Qwen3-4B shares the input embedding with the output head. Put both
+    // on Vulkan so streaming the weights doesn't leave a CPU embedding copy.
+    // Keep the upstream loading policy for CPU and custom models.
+    if (gpu_process_ && qwen4b)
+        args += L" --load-mode none --override-tensor ^token_embd[.]weight$=Vulkan0";
     polisher_ = spawn(exe, model, args + L" --api-key " + key);
     if (!polisher_) return disabled;
-    polish_model_ = model.filename() == L"Qwen3-4B-Q8_0.gguf" ? "Qwen3-4B" : "自定义模型";
+    polish_model_ = qwen4b ? "Qwen3-4B" : "自定义模型";
     polish_backend_ = gpu_process_ ? "Vulkan" : "CPU";
     return L" --polish-pid " + std::to_wstring(GetProcessId(polisher_)) + L" --polish-key " + key;
 }

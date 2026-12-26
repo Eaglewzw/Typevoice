@@ -123,6 +123,18 @@ kbd{font:600 12px/1.3 "Segoe UI";color:#444c57;background:white;border:1px solid
 .setting{padding:17px 0}
 .prefs{padding:0 20px;margin-bottom:24px}
 .prefs b{font-weight:500}
+.resources{padding:17px 20px 13px;margin-bottom:20px}
+.resources .hint{margin:0;font-size:12px}
+.resources table{width:100%;border-collapse:collapse;font:13px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.resources th,.resources td{padding:9px 0;text-align:right;border-bottom:1px solid var(--line)}
+.resources th:first-child{text-align:left;width:32%;font-weight:500}
+.resources thead th{color:var(--muted);font-weight:400;font-size:12px;padding-top:13px}
+.resources tbody th b{font-weight:500}
+.resources tbody th span{color:var(--muted);font-size:12px;margin-left:7px}
+.resources tbody th span.accelerated{color:#1e65cb}
+.resources tfoot :is(th,td){font-weight:600;border:0}
+.resources tfoot td:nth-child(3){color:#215ad0}
+.resources p.hint{white-space:normal;font-size:12px}
 input,select{border:1px solid #dfe3e9;padding:8px 11px;border-radius:8px;font-size:13px;min-width:0;background:white}
 select{max-width:245px}
 #query{width:220px}
@@ -204,6 +216,18 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
 </section>
 <section id="settings">
   <header><h1>偏好设置</h1><button class="outline" data-action="tray">收到托盘</button></header>
+  <div class="panel resources">
+    <div class="row"><h2>资源监控</h2><span class="hint" id="sampleTime">正在读取…</span></div>
+    <table aria-label="本地模型进程资源占用">
+      <thead><tr><th>本地模型</th><th>系统内存</th><th>专用显存</th><th>共享 GPU 内存</th></tr></thead>
+      <tbody>
+        <tr id="asrUsage"><th scope="row">Qwen3-ASR<span></span></th><td>—</td><td>—</td><td>—</td></tr>
+        <tr id="polishUsage"><th scope="row"><b>Qwen3-4B</b><span></span></th><td>—</td><td>—</td><td>—</td></tr>
+      </tbody>
+      <tfoot><tr id="sumUsage"><th scope="row">合计</th><td>—</td><td>—</td><td>—</td></tr></tfoot>
+    </table>
+    <p class="hint">系统内存按进程工作集统计，包含文件映射。共享 GPU 内存来自系统内存。破折号表示暂无数据。</p>
+  </div>
   <div class="panel prefs">
     <div class="row setting"><b>录音设备</b><div class="actions"><select data-setting="device" aria-label="录音设备"></select><button class="outline" data-action="refresh" title="刷新设备"><span data-i="refresh"></span></button></div></div>
     <div class="row setting"><b>识别语言</b><select data-setting="language" aria-label="识别语言"><option>自动识别</option><option>中文</option><option>English</option><option>粤语</option><option>日本語</option><option>한국어</option></select></div>
@@ -301,10 +325,36 @@ function toast(message){
  $("toast").textContent=message;$("toast").hidden=false;
  clearTimeout(timeout);timeout=setTimeout(()=>$("toast").hidden=true,3000);
 }
+let sampleTimer;
+function monitor(){
+ clearInterval(sampleTimer);
+ if(document.hidden || !$("settings").classList.contains("active"))return;
+ send("resources");
+ sampleTimer=setInterval(()=>send("resources"),2000);
+}
+document.addEventListener("visibilitychange",monitor);
+function renderUsage(models){
+ function size(bytes){
+   if(bytes==null)return "—";
+   const mib=bytes/1048576;
+   return mib>=1024?(mib/1024).toFixed(2)+" GiB":mib.toFixed(1)+" MiB";
+ }
+ const active=models.filter(m=>m.pid);
+ for(const [index,key] of ["ram","vram","shared"].entries()){
+   const total=active.length && active.every(m=>m[key]!=null)?active.reduce((sum,m)=>sum+m[key],0):null;
+   for(const [i,id] of ["asrUsage","polishUsage"].entries()){
+     $(id).cells[index+1].textContent=size(models[i][key]);
+     $(id).title=models[i].pid?"PID "+models[i].pid:"";
+   }
+   $("sumUsage").cells[index+1].textContent=size(total);
+ }
+ $("sampleTime").textContent="每 2 秒刷新 · "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
+}
 function page(name) {
  document.querySelectorAll("section").forEach(s=>s.classList.toggle("active",s.id===name));
  document.querySelectorAll("aside button").forEach(b=>b.classList.toggle("current",b.dataset.page===name));
  document.querySelector("main").scrollTop=0;
+ monitor();
  if(name==="past") $("query").focus();
 }
 document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>page(b.dataset.page));
@@ -521,6 +571,18 @@ function update(data){
  $("engine").textContent="Qwen3-ASR"+(data.backend?" · "+backend:"");
  $("engine").title=data.deviceName;
  const pb=data.polishBackend;
+ const stateLabels=[data.backend?(gpu?"GPU":"CPU"):state===0?"加载中":"离线",
+   !data.polish?"已关闭":pb==="external"?"外部服务":pb==="Vulkan"?"GPU":pb==="CPU"?"CPU":state===0?"加载中":"未就绪"];
+ $("polishUsage").querySelector("b").textContent=data.polishModel||"Qwen3-4B";
+ for(const [i,id] of ["asrUsage","polishUsage"].entries()){
+   const badge=$(id).querySelector("span");
+   badge.textContent=stateLabels[i];
+   badge.classList.toggle("accelerated",stateLabels[i]==="GPU");
+   if(!["GPU","CPU"].includes(stateLabels[i])){
+     $(id).title="";
+     for(const cell of document.querySelectorAll("#"+id+" td,#sumUsage td"))cell.textContent="—";
+   }
+ }
  const polisher=pb==="external"?"本机润色服务":(data.polishModel||"Qwen3-4B")+(pb==="Vulkan"?" · GPU":" · CPU");
  $("polishInfo").textContent=!data.polish?"自动润色已关闭":state===0?"正在加载润色模型…":pb?polisher+" · 润色":"润色未就绪";
  $("polishLabel").textContent=!data.polish?"仅输出识别结果":state===0?"正在加载…":pb?polisher+" · 识别后自动润色再输入":"请检查模型文件并重启服务";
@@ -550,6 +612,7 @@ function update(data){
  if(dialog.open)syncEditor();
 }
 chrome.webview.addEventListener("message",({data})=>{
+ if(data.resources)return renderUsage(data.resources);
  if(data.correctionId!==undefined)return correctionResult(data);
  if(data.toast)return toast(data.toast);
  if(data.unsaved){page("home");$("recent").replaceChildren(node("p",data.unsaved,"entry"));return}
