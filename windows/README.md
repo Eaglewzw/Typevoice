@@ -1,15 +1,22 @@
-# Typevoice for Windows
+<p align="center">
+  <img src="../assets/icon.png" alt="Typevoice" width="76"/>
+</p>
 
-| 你现在有 | 从这里开始 |
-| --- | --- |
-| GitHub 仓库地址 | [准备环境](#准备环境) → [编译](#编译) → [安装与更新](#安装与更新) |
-| 本地安装包或完整的程序目录 | [安装与更新](#安装与更新) → [下载模型](#下载模型) |
-| 已经能转写的 Windows 版 | [补装润色模型](#下载模型) → [GPU 加速](#gpu-加速) → [自动润色](#自动润色) |
-| 想检查实际效果 | [首次听写](#首次听写) · [测试与命令行转写](#测试与命令行转写) · [常见问题](#常见问题) |
+<h1 align="center">Typevoice · Windows 使用指南</h1>
 
-本指南适用于 `feat/windows-native`。Windows 客户端使用 C++、WinMM、WebView2、qwen3-asr.cpp 和 llama.cpp，无需 Python 或 WSL。[Linux 版指南](https://github.com/Eaglewzw/Typevoice/blob/main/GUIDE.md)在主分支。
+<p align="center">轻按右 Alt 开始听写，再按一次结束。语音识别和文字润色都在本机完成。</p>
+
+<p align="center">
+  <a href="#准备环境"><strong>从源码构建</strong></a>　·　<a href="#安装与更新"><strong>安装已有程序</strong></a>　·　<a href="#下载模型"><strong>下载模型</strong></a>　·　<a href="#首次听写"><strong>首次听写</strong></a>
+</p>
+
+<p align="center">
+  <a href="#gpu-加速">GPU 加速</a> · <a href="#自动润色">自动润色</a> · <a href="#测试与命令行转写">命令行与测试</a> · <a href="#常见问题">常见问题</a> · <a href="https://github.com/Eaglewzw/Typevoice/blob/main/GUIDE.md">Linux 版指南</a>
+</p>
 
 ## 准备环境
+
+`feat/windows-native` 分支提供 Windows 源码和构建脚本。首次使用请先编译，再下载模型。已有安装包或完整程序目录的用户可直接跳到[安装与更新](#安装与更新)。
 
 **运行程序**需要 Windows 10 1903 或更高版本的 x64 系统，处理器支持 AVX2、BMI2、FMA 和 F16C。桌面界面需要 Microsoft Edge WebView2 运行时，内置 llama.cpp 需要 Microsoft Visual C++ 2015–2022 x64 运行库。使用 GPU 时，请安装支持 Vulkan 的显卡驱动。
 
