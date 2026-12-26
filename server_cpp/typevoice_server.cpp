@@ -5,6 +5,8 @@
 #include "httplib.h"
 #ifdef _WIN32
 #include "../windows/server_ready.h"
+#include <iphlpapi.h>
+#include <future>
 #endif
 
 #include <algorithm>
@@ -64,6 +66,54 @@ std::string strip_think_tags(const std::string& s) {
     return trim(s);
 }
 
+#ifdef _WIN32
+// Never send a transcript to a different service that reused the dynamic port.
+DWORD polish_pid = 0;
+std::string polish_key;
+
+int loopback_listener(DWORD pid) {
+    DWORD size = 0;
+    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    if (!size) return 0;
+    std::vector<unsigned char> buffer(size);
+    if (GetExtendedTcpTable(buffer.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR)
+        return 0;
+    auto rows = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buffer.data());
+    for (DWORD i = 0; i < rows->dwNumEntries; ++i) {
+        const auto& row = rows->table[i];
+        if (row.dwOwningPid == pid && row.dwLocalAddr == htonl(INADDR_LOOPBACK))
+            return ntohs(static_cast<u_short>(row.dwLocalPort));
+    }
+    return 0;
+}
+
+bool polish_ready(int port) {
+    if (port <= 0 || (polish_pid && loopback_listener(polish_pid) != port)) return false;
+    httplib::Client cli("127.0.0.1", port);
+    cli.set_connection_timeout(0, 300000);
+    cli.set_read_timeout(0, 500000);
+    if (!polish_key.empty()) cli.set_bearer_token_auth(polish_key);
+    auto res = cli.Get("/v1/models");
+    return res && res->status == 200;
+}
+
+int wait_for_polisher() {
+    HANDLE child = OpenProcess(SYNCHRONIZE, FALSE, polish_pid);
+    if (!child) return 0;
+    auto deadline = GetTickCount64() + 30000;
+    int port = 0;
+    do {
+        int candidate = loopback_listener(polish_pid);
+        if (candidate && polish_ready(candidate)) {
+            port = candidate;
+            break;
+        }
+    } while (GetTickCount64() < deadline && WaitForSingleObject(child, 150) == WAIT_TIMEOUT);
+    CloseHandle(child);
+    return port;
+}
+#endif
+
 std::string call_local_llm(const std::string& polish_host, int polish_port,
                            const std::string& sys_prompt,
                            const std::string& user_prompt,
@@ -73,6 +123,10 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     }
 
     httplib::Client cli(polish_host, polish_port);
+#ifdef _WIN32
+    if (polish_pid && loopback_listener(polish_pid) != polish_port) return "";
+    if (!polish_key.empty()) cli.set_bearer_token_auth(polish_key);
+#endif
     cli.set_connection_timeout(1, 0);
     cli.set_read_timeout(12, 0);
 
@@ -99,7 +153,8 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
 std::string polish_with_local_llm(const std::string& polish_host, int polish_port,
                                   const typevoice::PersonaEngine& persona,
                                   const std::string& raw_text,
-                                  const std::string& active_app) {
+                                  const std::string& active_app, bool& applied) {
+    applied = false;
     if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
         return raw_text;
     }
@@ -123,6 +178,7 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
     if (cleaned.empty() || cleaned.size() > raw_text.size() * 2 + 64) {
         return raw_text;
     }
+    applied = true;
     return cleaned;
 }
 
@@ -305,6 +361,10 @@ int main(int argc, char** argv) {
         } else if (arg == "--port") {
             port = std::stoi(need_val(arg));
 #ifdef _WIN32
+        } else if (arg == "--polish-pid") {
+            polish_pid = std::stoul(need_val(arg));
+        } else if (arg == "--polish-key") {
+            polish_key = need_val(arg);
         } else if (arg == "--notify-window") {
             notify = reinterpret_cast<HWND>(std::stoull(need_val(arg)));
 #endif
@@ -341,6 +401,20 @@ int main(int argc, char** argv) {
     double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load0).count();
 
 #ifdef _WIN32
+    // Compile the two sets of GPU pipelines concurrently. Keep the warm-up
+    // synthetic, out of history and independent of the user's persona.
+    std::future<int> polisher;
+    if (polish_pid) {
+        polisher = std::async(std::launch::async, [notify] {
+            int port = wait_for_polisher();
+            if (notify && port && ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
+                typevoice::PersonaEngine defaults;
+                call_local_llm("127.0.0.1", port, defaults.buildSystemPrompt("你好。", ""),
+                               "你好。 /no_think", 8);
+            }
+            return port;
+        });
+    }
     // Pay the driver's first-use pipeline compilation cost before accepting dictation.
     // This direct call never goes through history or persona learning.
     if (notify && ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
@@ -352,6 +426,7 @@ int main(int argc, char** argv) {
         warm.print_timing = false;
         if (!asr.transcribe(silence.data(), static_cast<int>(silence.size()), warm).success) return 1;
     }
+    if (polisher.valid()) polish_port = polisher.get();
 #endif
 
     typevoice::PersonaEngine persona;
@@ -382,7 +457,11 @@ int main(int argc, char** argv) {
     svr.Get("/health", [polish_port, backend, device](const httplib::Request&, httplib::Response& res) {
         std::string body = std::string("{\"status\":\"ok\",\"model_loaded\":true,\"engine\":\"qwen3-asr.cpp\",\"polish_enabled\":")
                          + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true"
-                         + ",\"backend\":\"" + json_escape(backend) + "\",\"device\":\"" + json_escape(device) + "\"}";
+                         + ",\"backend\":\"" + json_escape(backend) + "\",\"device\":\"" + json_escape(device) + "\"";
+#ifdef _WIN32
+        body += std::string(",\"polish_ready\":") + (polish_ready(polish_port) ? "true" : "false");
+#endif
+        body += "}";
         res.set_content(body, "application/json");
     });
 
@@ -426,9 +505,11 @@ int main(int argc, char** argv) {
             return;
         }
         std::string pre = persona.applyUserReplacements(input);
-        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app);
+        bool applied = false;
+        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app, applied);
         polished = persona.applyUserReplacements(polished);
-        res.set_content("{\"text\":\"" + json_escape(polished) + "\"}", "application/json");
+        res.set_content("{\"text\":\"" + json_escape(polished) + "\",\"polish_applied\":" +
+                        (applied ? "true}" : "false}"), "application/json");
     });
 
     svr.Post("/transcribe", [&](const httplib::Request& req, httplib::Response& res) {
@@ -518,10 +599,14 @@ int main(int argc, char** argv) {
             pieces = {raw_text};
         }
         std::string final_text;
+        size_t polished = 0, attempted = 0;
         for (const auto& piece : pieces) {
             std::string text = persona.applyUserReplacements(piece);
-            if (do_polish) {
-                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app);
+            if (do_polish && polish_port > 0 && text.size() >= 4) {
+                ++attempted;
+                bool applied = false;
+                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app, applied);
+                if (applied) ++polished;
             }
             append_chunk_text(final_text, persona.applyUserReplacements(text));
         }
@@ -534,11 +619,14 @@ int main(int argc, char** argv) {
         double elapsed_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - t0).count();
 
+        const char* polish_status = !attempted ? "skipped" : !polished ? "failed"
+                                  : polished == attempted ? "applied" : "partial";
         char num_buf[128];
         std::snprintf(num_buf, sizeof(num_buf), ",\"audio_sec\":%.2f,\"elapsed_ms\":%.1f}", audio_sec, elapsed_ms);
         std::string body = "{\"language\":\"" + json_escape(lang)
                          + "\",\"text\":\"" + json_escape(final_text)
                          + "\",\"raw_text\":\"" + json_escape(raw_text) + "\""
+                         + ",\"polish_status\":\"" + polish_status + "\""
                          + num_buf;
         res.set_content(body, "application/json");
     });

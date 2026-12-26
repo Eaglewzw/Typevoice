@@ -84,6 +84,9 @@ kbd{font:600 12px/1.3 "Segoe UI";color:#444c57;background:white;border:1px solid
 .entry>div{min-width:0;flex:1}
 .entry p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;line-height:1.7}
 .entry time{font-size:12px;color:var(--muted);display:block;margin-bottom:4px;font-variant-numeric:tabular-nums}
+.entry details{margin-top:7px;font-size:13px;color:var(--muted)}
+.entry summary{cursor:pointer;width:fit-content}
+#polishInfo{display:block;color:var(--muted);font-size:12px;margin:-12px 0 18px}
 .entry button{color:var(--muted);padding:7px}
 .entry button svg{width:16px;height:16px}
 .empty{padding:34px 12px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;color:var(--muted);font-size:13px}
@@ -121,6 +124,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
   <div class="system">
     <b><i class="dot"></i><span id="stateText">正在连接…</span></b>
     <span id="engine">Qwen3-ASR</span>
+    <span id="polishInfo"></span>
     <button class="primary" id="record" data-action="toggle" disabled><span data-i="mic"></span>开始录音</button>
   </div>
 </aside>
@@ -182,7 +186,8 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
   </div>
   <div class="panel prefs">
     <div class="row setting"><b>GPU 加速<small id="gpuLabel"></small></b><button class="toggle" role="switch" aria-label="GPU 加速" data-setting="gpu"></button></div>
-    <div class="row setting"><b>本地识别服务<small>切换加速模式后会自动重启。</small></b><button class="outline" data-action="restart">重启服务</button></div>
+    <div class="row setting"><b>自动润色<small id="polishLabel"></small></b><button class="toggle" role="switch" aria-label="自动润色" data-setting="polish"></button></div>
+    <div class="row setting"><b>本地模型服务<small>更改加速或润色设置后会自动重启。</small></b><button class="outline" data-action="restart">重启服务</button></div>
     <div class="row setting"><b>本机数据<small>保存转写文字和设置，录音不会写入磁盘。</small></b><button class="outline" data-action="folder">打开目录</button></div>
   </div>
   <div class="row"><span class="hint">Typevoice · Windows x64</span><button data-action="quit" class="outline">退出应用</button></div>
@@ -254,10 +259,16 @@ function renderHistory(recent) {
  const box=recent?$("recent"):$("list");
  box.replaceChildren();
  const query=recent?"":$("query").value.toLowerCase().trim();
- historyRows.forEach(([date,time,ms,text],i)=>{
-   if((recent && i>=3) || !text.toLowerCase().includes(query))return;
+ historyRows.forEach(([date,time,ms,text,raw,polish],i)=>{
+   if((recent && i>=3) || !(text+" "+(raw||"")).toLowerCase().includes(query))return;
    const row=node("div","","entry"),body=node("div"),btn=node("button");
-   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"),node("p",text));
+   const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色"}[polish];
+   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(label?"   ·   "+label:"")),node("p",text));
+   if(raw){
+     const comparison=node("details");
+     comparison.append(node("summary","查看识别原文"),node("p",raw));
+     body.append(comparison);
+   }
    btn.title="复制文字";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+i);
    row.append(body,btn);box.append(row);
  });
@@ -292,9 +303,14 @@ function update(data){
  document.body.dataset.state=state;
  $("engine").textContent="Qwen3-ASR"+(data.backend?" · "+backend:"");
  $("engine").title=data.deviceName;
+ const pb=data.polishBackend;
+ const polisher=pb==="external"?"本机润色服务":pb==="Vulkan"?"Qwen3-1.7B · GPU":"Qwen3-1.7B · CPU";
+ $("polishInfo").textContent=!data.polish?"自动润色已关闭":state===0?"正在加载润色模型…":pb?polisher+" · 润色":"润色未就绪";
+ $("polishLabel").textContent=!data.polish?"仅输出识别结果":state===0?"正在加载…":pb?polisher+" · 识别后自动润色再输入":"请检查模型文件并重启服务";
  $("gpuLabel").textContent=data.backend?backend+(gpu?" · "+data.deviceName:data.gpu?" · 加速后端不可用，已切换到 CPU":""):data.status;
  $("stateText").textContent=state===4?"服务未连接":data.status||"本地引擎就绪";
- const warning=state===4?data.status:!data.registered?"Alt 快捷键注册失败，请在偏好设置中重新选择。":"";
+ const warning=state===4?data.status:!data.registered?"Alt 快捷键注册失败，请在偏好设置中重新选择。":
+   state===1&&data.polish&&!pb?"润色服务不可用，当前仅输出识别结果。请检查模型和显存，在偏好设置中重启服务。":"";
  $("warning").hidden=!warning;$("warning").textContent=warning;
  $("record").replaceChildren(icon(state===2?"stop":"mic"),state===2?"停止并识别":"开始录音");
  $("record").disabled=state!==1&&state!==2;

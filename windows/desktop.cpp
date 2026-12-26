@@ -35,6 +35,8 @@ constexpr const char* languages[] = {"", "Chinese", "English", "Cantonese", "Jap
 constexpr UINT keys[] = {VK_RMENU, VK_LMENU, VK_MENU};
 enum class State { Loading, Ready, Recording, Processing, Offline };
 
+std::string utf8(const std::wstring& text);
+
 struct Target {
     HWND window = nullptr;
     HWND focus = nullptr;
@@ -49,13 +51,28 @@ struct Target {
         return t;
     }
 
+    std::string application() const {
+        if (!window) return {};
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        HANDLE owner = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!owner) return {};
+        wchar_t path[32768];
+        DWORD size = 32768;
+        bool ok = QueryFullProcessImageNameW(owner, 0, path, &size);
+        CloseHandle(owner);
+        return ok ? utf8(fs::path(path).stem().wstring()) : "";
+    }
+
     bool insert(const std::wstring& text) const {
-        // Never send Enter to a chat or shell. Multiline results can be copied manually.
-        if (!window || !focus || text.empty() || text.find_first_of(L"\r\n\t") != std::wstring::npos)
-            return false;
+        if (!window || !focus || text.empty()) return false;
         std::vector<INPUT> input;
         input.reserve(2 * text.size());
         for (wchar_t c : text) {
+            // Keep list breaks without sending Enter or Tab to a chat or terminal.
+            if (c == L'\r') continue;
+            if (c == L'\n') c = L'\u2028';
+            if (c == L'\t') c = L' ';
             if (c < 32) return false;
             INPUT e{};
             e.type = INPUT_KEYBOARD;
@@ -111,7 +128,7 @@ bool copy_text(HWND owner, const std::wstring& text) {
 
 struct Preferences {
     int device = 0, language = 0, key = 0;
-    bool hold = false, insert = true, sound = true, mini = false, gpu = true;
+    bool hold = false, insert = true, sound = true, mini = false, gpu = true, polish = true;
 
     void persist(bool reading) {
         auto file = data_directory() / L"settings.ini";
@@ -132,6 +149,7 @@ struct Preferences {
         option(L"AltSide", key, std::size(keys));
         option(L"MiniWindow", mini);
         option(L"PreferGPU", gpu);
+        option(L"Polish", polish);
     }
 };
 
@@ -156,7 +174,7 @@ class Desktop {
     std::thread worker;
     Transcript result;
     std::wstring status;
-    std::string backend, deviceName, keywords;
+    std::string backend, deviceName, keywords, polishBackend;
     fs::path batchInput, batchOutput;
     bool batch() const { return !batchInput.empty(); }
 
@@ -171,6 +189,7 @@ class Desktop {
              << ",\"backend\":" << quote(backend) << ",\"deviceName\":" << quote(deviceName)
              << ",\"key\":" << prefs.key << ",\"registered\":" << registered
              << ",\"hold\":" << prefs.hold << ",\"sound\":" << prefs.sound
+             << ",\"polish\":" << prefs.polish << ",\"polishBackend\":" << quote(polishBackend)
              << ",\"gpu\":" << prefs.gpu << ",\"mini\":" << prefs.mini
              << ",\"insert\":" << prefs.insert << ",\"language\":" << prefs.language
              << ",\"device\":" << prefs.device << ",\"keywords\":" << quote(keywords)
@@ -194,11 +213,16 @@ class Desktop {
             if (!std::getline(stream, id, '\t') || !std::getline(stream, date, '\t') ||
                 !std::getline(stream, time, '\t') || !std::getline(stream, language, '\t') ||
                 !std::getline(stream, ms, '\t') || !std::getline(stream, text, '\t')) continue;
+            std::string raw, polish;
+            std::getline(stream, raw, '\t');
+            std::getline(stream, polish, '\t');
             text = decode_history_text(text);
+            raw = decode_history_text(raw);
             ++sessions;
             for (unsigned char c : text) if ((c & 0xc0) != 0x80 && c > 32) ++chars;
             latency += std::clamp(std::atoll(ms.c_str()), 0LL, 3600000LL);
-            rows.push_front("[" + quote(date) + "," + quote(time) + "," + quote(ms) + "," + quote(text) + "]");
+            rows.push_front("[" + quote(date) + "," + quote(time) + "," + quote(ms) + "," + quote(text)
+                            + "," + quote(raw == text ? "" : raw) + "," + quote(polish) + "]");
             history.push_front(std::move(text));
             if (rows.size() > 500) { rows.pop_back(); history.pop_back(); }
         }
@@ -224,9 +248,10 @@ class Desktop {
     void launch(bool allowGpu = true) {
         backend.clear();
         deviceName.clear();
+        polishBackend.clear();
         started = GetTickCount64();
         change(State::Loading, L"正在加载本地模型…");
-        auto error = service.launch(win, allowGpu && prefs.gpu);
+        auto error = service.launch(win, allowGpu && prefs.gpu, prefs.polish);
         if (!error.empty() && allowGpu && service.gpu_process()) return launch(false);
         if (!error.empty()) change(State::Offline, error);
     }
@@ -234,6 +259,8 @@ class Desktop {
     void ready() {
         if (!batch()) {
             const auto health = service.metadata(L"/health");
+            if (health.find("\"polish_ready\":true") != std::string::npos)
+                polishBackend = service.polish_backend();
             backend = extract_json_string_field(health, "backend");
             deviceName = extract_json_string_field(health, "device");
             keywords = extract_json_string_field(service.metadata(L"/persona"), "keywords");
@@ -289,10 +316,10 @@ class Desktop {
             else notify(L"录音太短");
             return;
         }
-        change(State::Processing, L"正在识别…");
+        change(State::Processing, polishBackend.empty() ? L"正在识别…" : L"正在识别并润色…");
         auto lang = batch() ? "" : languages[prefs.language];
-        worker = std::thread([this, lang, samples = std::move(samples)] {
-            result = service.transcribe(samples, lang);
+        worker = std::thread([this, lang, app = target.application(), samples = std::move(samples)] {
+            result = service.transcribe(samples, lang, app);
             PostMessageW(win, kDone, 0, 0);
         });
     }
@@ -314,6 +341,8 @@ class Desktop {
             return;
         }
         bool sent = target.insert(wide(result.text));
+        if (result.polish_status == "failed" || result.polish_status == "partial")
+            notify(L"部分内容未能润色，已保留对应的识别原文。");
         if (append_history(result)) load_history();
         else {
             notify(L"历史保存失败，请复制本次结果。");
@@ -380,6 +409,10 @@ class Desktop {
         const auto elapsed = GetTickCount64() - started;
         if (!batch()) hud.tick(mic.rms());
         if (state == State::Offline || state == State::Processing) return;
+        if (!polishBackend.empty() && service.polish_exited()) {
+            polishBackend.clear();
+            sync();
+        }
         if (!service.running() || (state == State::Loading && elapsed > 120000)) {
             if (state == State::Recording) stop(true);
             if (service.gpu_process()) return launch(false);
@@ -415,6 +448,9 @@ class Desktop {
         else if (name == L"mini") {
             prefs.mini = value;
             hud.pin(win, kMiniToggle, prefs.mini);
+        } else if (name == L"polish") {
+            prefs.polish = value;
+            launch();
         } else if (name == L"gpu") {
             prefs.gpu = value;
             launch();

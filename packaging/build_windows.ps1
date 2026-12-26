@@ -78,6 +78,7 @@ try {
         # A CPU-only rebuild should never ship a stale GPU binary.
         Remove-Item -LiteralPath $gpuServer
     }
+    & (Join-Path $PSScriptRoot 'download_llama.ps1')
     Write-Host "Windows x64 binaries ready in $dist"
 } finally {
     Pop-Location

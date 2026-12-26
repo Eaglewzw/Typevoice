@@ -46,6 +46,35 @@ Function un.onInit
     !insertmacro CheckRunning
 FunctionEnd
 
+# Install and remove exactly the pinned server files, leaving user files untouched.
+!macro LlamaRuntime action dir
+    ${action} "${dir}\ggml-base.dll"
+    ${action} "${dir}\ggml-cpu-alderlake.dll"
+    ${action} "${dir}\ggml-cpu-cannonlake.dll"
+    ${action} "${dir}\ggml-cpu-cascadelake.dll"
+    ${action} "${dir}\ggml-cpu-cooperlake.dll"
+    ${action} "${dir}\ggml-cpu-haswell.dll"
+    ${action} "${dir}\ggml-cpu-icelake.dll"
+    ${action} "${dir}\ggml-cpu-ivybridge.dll"
+    ${action} "${dir}\ggml-cpu-piledriver.dll"
+    ${action} "${dir}\ggml-cpu-sandybridge.dll"
+    ${action} "${dir}\ggml-cpu-sapphirerapids.dll"
+    ${action} "${dir}\ggml-cpu-skylakex.dll"
+    ${action} "${dir}\ggml-cpu-sse42.dll"
+    ${action} "${dir}\ggml-cpu-x64.dll"
+    ${action} "${dir}\ggml-cpu-zen4.dll"
+    ${action} "${dir}\ggml-vulkan.dll"
+    ${action} "${dir}\ggml.dll"
+    ${action} "${dir}\libomp.dll"
+    ${action} "${dir}\LICENSE-llama.cpp"
+    ${action} "${dir}\LICENSE-LLVM-OpenMP"
+    ${action} "${dir}\llama-common.dll"
+    ${action} "${dir}\llama-server-impl.dll"
+    ${action} "${dir}\llama-server.exe"
+    ${action} "${dir}\llama.dll"
+    ${action} "${dir}\mtmd.dll"
+!macroend
+
 Section "Typevoice"
     SetShellVarContext current
     SetRegView 64
@@ -62,6 +91,9 @@ Section "Typevoice"
         Delete "$INSTDIR\typevoice-server-vulkan.exe"
     !endif
     File "${Source}\THIRD_PARTY_NOTICES.txt"
+    SetOutPath "$INSTDIR\llama"
+    !insertmacro LlamaRuntime File "${Source}\llama"
+    SetOutPath "$INSTDIR"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\Typevoice.lnk" "$INSTDIR\typevoice.exe"
     WriteRegStr HKCU "${UninstallKey}" "DisplayName" "Typevoice"
@@ -84,6 +116,8 @@ Section "Uninstall"
     Delete "$INSTDIR\WebView2Loader.dll"
     Delete "$INSTDIR\WebView2-LICENSE.txt"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
+    !insertmacro LlamaRuntime Delete "$INSTDIR\llama"
+    RMDir "$INSTDIR\llama"
     Delete "$SMPROGRAMS\Typevoice.lnk"
     DeleteRegKey HKCU "${UninstallKey}"
     Delete "$INSTDIR\Uninstall.exe"

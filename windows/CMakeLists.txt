@@ -36,7 +36,7 @@ target_link_libraries(asr PUBLIC ggml)
 
 include_directories("${ENGINE}/third_party")
 add_executable(typevoice-server ../server_cpp/typevoice_server.cpp ../server_cpp/persona_engine.cpp)
-target_link_libraries(typevoice-server PRIVATE asr ws2_32)
+target_link_libraries(typevoice-server PRIVATE asr ws2_32 iphlpapi)
 
 add_executable(typevoice WIN32 desktop.cpp service.cpp recorder.cpp wav.cpp typevoice.rc)
 target_compile_definitions(typevoice PRIVATE UNICODE _UNICODE)

@@ -8,18 +8,18 @@
 using namespace typevoice;
 #define CHECK(test) do { if (!(test)) { std::fprintf(stderr, "Failed: %s\n", #test); return 1; } } while (false)
 
-static bool overlay_visible() {
-    BOOL visible = FALSE;
+static HWND overlay_visible() {
+    HWND visible = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM param) -> BOOL {
         wchar_t name[64]{};
         GetClassNameW(hwnd, name, 64);
         if (wcscmp(name, L"Typevoice.Hud") == 0 && IsWindowVisible(hwnd)) {
-            *reinterpret_cast<BOOL*>(param) = TRUE;
+            *reinterpret_cast<HWND*>(param) = hwnd;
             return FALSE;
         }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&visible));
-    return visible != FALSE;
+    return visible;
 }
 
 // No hooks or simulated system input in tests.
@@ -61,7 +61,13 @@ int main() {
         CHECK(!overlay_visible());
         for (auto finish : {Hud::Mode::Processing, Hud::Mode::Done, Hud::Mode::Error}) {
             hud.show(Hud::Mode::Recording);
-            CHECK(overlay_visible());
+            HWND indicator = overlay_visible();
+            CHECK(indicator);
+            RECT rect{};
+            CHECK(GetWindowRect(indicator, &rect));
+            const UINT dpi = GetDpiForWindow(indicator);
+            CHECK(rect.right - rect.left == MulDiv(112, dpi, 96));
+            CHECK(rect.bottom - rect.top == MulDiv(52, dpi, 96));
             hud.hide();
             CHECK(!overlay_visible());
             hud.show(finish);

@@ -4,15 +4,14 @@
 #include <gdiplus.h>
 #include <algorithm>
 #include <cmath>
-#include <cwchar>
 
 namespace typevoice {
 namespace {
 
 using namespace Gdiplus;
-constexpr float width = 396, height = 88;
-const Color blue(37, 99, 235);
-const Color slate(100, 116, 139);
+// Match the logical canvas and drawing coordinates of GTK HudOverlay::draw_pill.
+constexpr float width = 112, height = 52;
+const Color blue(30, 91, 240);
 
 void capsule(Graphics& g, RectF r, Color color, bool outline = false) {
     GraphicsPath path;
@@ -22,44 +21,34 @@ void capsule(Graphics& g, RectF r, Color color, bool outline = false) {
     SolidBrush brush(color);
     g.FillPath(&brush, &path);
     if (outline) {
-        Pen border(Color(226, 232, 240), 1.f);
+        Pen border(Color(28, 18, 20, 28), 1.f);
+        border.SetAlignment(PenAlignmentInset);
         g.DrawPath(&border, &path);
     }
 }
 
-void paint(Graphics& g, Hud::Mode mode, const std::wstring& message,
-           const std::array<float, 12>& levels, float elapsed, bool hover = false) {
+void circle(Graphics& g, Color color, float x, float y, float r) {
+    SolidBrush brush(color);
+    g.FillEllipse(&brush, x-r, y-r, 2*r, 2*r);
+}
+
+void paint(Graphics& g, Hud::Mode mode, bool cancelled, const std::array<float, 7>& levels,
+           float elapsed, bool hover) {
     g.SetPageUnit(UnitPixel);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    Font font(L"Microsoft YaHei UI", 14.f, FontStyleRegular, UnitPixel);
-    StringFormat format;
-    format.SetFormatFlags(StringFormatFlagsNoWrap);
-    format.SetTrimming(StringTrimmingEllipsisCharacter);
-    format.SetLineAlignment(StringAlignmentCenter);
-
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    constexpr float x = 12, y = 8, w = width - 2*x, h = 34, cx = x + w/2, cy = y + h/2;
     const bool idle = mode == Hud::Mode::Idle;
-    const bool recording = mode == Hud::Mode::Recording;
-    RectF bounds;
-    g.MeasureString(message.c_str(), -1, &font, PointF(), &format, &bounds);
-    const float w = idle ? 88.f : recording ? 276.f : std::clamp(std::ceil(bounds.Width) + 64.f, 116.f, width - 36.f);
-    const float h = idle ? 36.f : recording ? 48.f : 40.f;
-    const float x = std::floor((width - w) / 2) + .5f, cy = 40.5f;
-    const float y = cy - h / 2;
+    capsule(g, RectF(x-1, y+4, w+2, h+1), Color(20, 15, 18, 26));
+    capsule(g, RectF(x, y+1.5f, w, h), Color(26, 15, 18, 26));
+    capsule(g, RectF(x, y, w, h), idle && hover ? Color(239, 246, 255) : Color(252, 255, 255, 255), true);
 
-    // Feather the shadow on a premultiplied alpha surface, leaving the corners transparent.
-    for (int i = 13; i > 0; --i) {
-        float d = static_cast<float>(i);
-        capsule(g, RectF(x - d, y - d + 5, w + 2*d, h + 2*d), Color((15 - i) / 3, 15, 23, 42));
-    }
-    capsule(g, RectF(x, y, w, h), idle && hover ? Color(239, 246, 255) : Color(255, 255, 255), true);
-
+    Pen pen(blue, 2.f);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
     if (idle) {
-        // Compact idle action: microphone and a static waveform, never a fake meter.
         const float mx = x + 23;
         capsule(g, RectF(mx-3.5f, cy-9, 7, 12), blue);
-        Pen pen(blue, 1.7f);
-        pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+        pen.SetWidth(1.7f);
         g.DrawArc(&pen, mx-6.5f, cy-7, 13.f, 13.f, 0.f, 180.f);
         g.DrawLine(&pen, mx, cy+6, mx, cy+9);
         g.DrawLine(&pen, mx-3, cy+9, mx+3, cy+9);
@@ -70,65 +59,50 @@ void paint(Graphics& g, Hud::Mode mode, const std::wstring& message,
             pen.SetColor(Color(static_cast<BYTE>(80 + bars[i]*24), 37, 99, 235));
             g.DrawLine(&pen, bx, cy-bars[i], bx, cy+bars[i]);
         }
-        return;
-    }
+    } else if (mode == Hud::Mode::Recording) {
+        const float phase = elapsed * 4.5f;
+        const float pulse = .5f + .5f * std::sin(phase * 1.15f);
+        circle(g, Color(static_cast<BYTE>(56 - 30*pulse), 239, 68, 68), x+18, cy, 5.6f + 2.2f*pulse);
+        circle(g, Color(239, 68, 68), x+18, cy, 3.4f);
 
-    const float cx = x + 24;
-    SolidBrush label(Color(15, 23, 42));
-    g.DrawString(message.c_str(), -1, &font, RectF(x + 39, y, recording ? 55.f : w - 55, h),
-                 &format, &label);
-    if (recording) {
-        const float pulse = .5f + .5f * std::sin(elapsed * 5.2f);
-        const float r = 7 + 2 * pulse;
-        SolidBrush halo(Color(static_cast<BYTE>(48 - 27*pulse), 239, 68, 68));
-        SolidBrush red(Color(239, 68, 68));
-        g.FillEllipse(&halo, cx-r, cy-r, 2*r, 2*r);
-        g.FillEllipse(&red, cx-4.5f, cy-4.5f, 9.f, 9.f);
-
-        const int sec = static_cast<int>(elapsed);
-        wchar_t time[16];
-        std::swprintf(time, 16, L"%02d:%02d", sec / 60, sec % 60);
-        Font mono(L"Consolas", 14.f, FontStyleRegular, UnitPixel);
-        SolidBrush gray(slate);
-        g.DrawString(time, -1, &mono, RectF(x + 94, y, 62.f, h), &format, &gray);
-
-        Pen bar(blue, 2.5f);
-        bar.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+        constexpr float weight[] = {.50f, .78f, .95f, 1.f, .95f, .78f, .50f};
+        pen.SetWidth(2.3f);
         for (size_t i = 0; i < levels.size(); ++i) {
-            const float weight = 1.f - .5f * std::abs((float(i)-5.5f)/5.5f);
-            const float amplitude = weight * levels[i];
-            const float half = 1.5f + amplitude * 10.5f;
-            const float bx = x + 186 + 6 * float(i);
-            bar.SetColor(Color(static_cast<BYTE>(75 + 180 * amplitude), 37, 99, 235));
-            g.DrawLine(&bar, bx, cy-half, bx, cy+half);
+            const float floor = .10f + .07f * std::sin(phase * 1.6f + float(i)*.75f);
+            const float amplitude = (std::max)(floor, levels[i]) * weight[i];
+            const float half = (std::max)(3.2f, amplitude * 16.5f) * .5f;
+            const float bx = x + 34 + 5.8f * float(i);
+            pen.SetColor(Color(static_cast<BYTE>(107 + 148 * amplitude), 17, 17, 19));
+            g.DrawLine(&pen, bx, cy-half, bx, cy+half);
         }
     } else if (mode == Hud::Mode::Processing) {
-        Pen arc(Color(49, 37, 99, 235), 2.f);
-        g.DrawEllipse(&arc, cx-6, cy-6, 12.f, 12.f);
-        arc.SetColor(blue);
-        arc.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
-        g.DrawArc(&arc, cx-6, cy-6, 12.f, 12.f, elapsed*410.f, 150.f);
-    } else {
-        const bool error = mode == Hud::Mode::Error;
-        const bool cancel = message.find(L"取消") != std::wstring::npos;
-        const Color color = error ? Color(217, 119, 6) : cancel ? slate : Color(5, 150, 105);
-        SolidBrush tint(Color(30, color.GetR(), color.GetG(), color.GetB()));
-        g.FillEllipse(&tint, cx-9, cy-9, 18.f, 18.f);
-        Pen pen(color, 2.f);
-        pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
-        if (error) {
-            g.DrawLine(&pen, cx, cy-4, cx, cy+.5f);
-            g.DrawLine(&pen, cx, cy+3.5f, cx, cy+4);
-        } else if (cancel) {
-            g.DrawLine(&pen, cx-3, cy-3, cx+3, cy+3);
-            g.DrawLine(&pen, cx-3, cy+3, cx+3, cy-3);
-        } else {
-            g.DrawLine(&pen, cx-4, cy, cx-1, cy+3);
-            g.DrawLine(&pen, cx-1, cy+3, cx+4, cy-3);
+        const float angle = elapsed * 7.5f;
+        RectF ring(x + 24 - 5.5f, cy - 5.5f, 11, 11);
+        pen.SetColor(Color(41, 30, 91, 240));
+        g.DrawEllipse(&pen, ring);
+        pen.SetColor(blue);
+        g.DrawArc(&pen, ring, angle * 57.29578f, 207.f);
+        for (int i = 0; i < 3; ++i) {
+            float pulse = .5f + .5f * std::sin(angle * 1.2f - i * .9f);
+            circle(g, Color(static_cast<BYTE>(76 + 166*pulse), 30, 91, 240),
+                   x + 44 + i*9, cy, 2 + .7f*pulse);
         }
+    } else if (mode == Hud::Mode::Error) {
+        circle(g, Color(41, 245, 158, 11), cx, cy, 8.5f);
+        circle(g, Color(245, 158, 11), cx, cy, 3.6f);
+    } else if (cancelled) {
+        circle(g, Color(30, 100, 116, 139), cx, cy, 9);
+        pen.SetColor(Color(100, 116, 139));
+        g.DrawLine(&pen, cx-3, cy-3, cx+3, cy+3);
+        g.DrawLine(&pen, cx-3, cy+3, cx+3, cy-3);
+    } else {
+        circle(g, Color(36, 16, 185, 129), cx, cy, 9);
+        pen.SetColor(Color(16, 185, 129));
+        pen.SetWidth(2.1f);
+        g.DrawLine(&pen, cx-4, cy+.3f, cx-1.1f, cy+3.2f);
+        g.DrawLine(&pen, cx-1.1f, cy+3.2f, cx+4.4f, cy-2.8f);
     }
 }
-
 }  // namespace
 
 Hud::~Hud() {
@@ -227,21 +201,12 @@ void Hud::show(Mode mode, const std::wstring& message) {
             if (!window_) return;
         }
         SetWindowPos(window_, HWND_TOPMOST, work_.left, work_.top, 1, 1, SWP_NOACTIVATE);
-        center_ = {(work_.left + work_.right) / 2, work_.bottom - MulDiv(80, GetDpiForWindow(window_), 96)};
+        center_ = {(work_.left + work_.right) / 2, work_.bottom - MulDiv(78, GetDpiForWindow(window_), 96)};
     }
     mode_ = mode;
     dirty_ = true;
     update_input();
-    message_ = message;
-    if (message_.empty()) {
-        switch (mode) {
-            case Mode::Idle: break;
-            case Mode::Recording: message_ = L"录音中"; break;
-            case Mode::Processing: message_ = L"识别中"; break;
-            case Mode::Done: message_ = L"已输入"; break;
-            case Mode::Error: message_ = L"识别失败"; break;
-        }
-    }
+    cancelled_ = mode == Mode::Done && message.find(L"取消") != std::wstring::npos;
     levels_.fill(0);
     started_ = GetTickCount64();
     entering_ = !visible_;
@@ -265,24 +230,26 @@ void Hud::tick(float rms) {
     dirty_ = false;
     if (ms >= 110) entering_ = false;
     if (mode_ == Mode::Recording) {
-        std::move(levels_.begin()+1, levels_.end(), levels_.begin());
-        levels_.back() = std::pow(std::clamp(15.f * rms, 0.f, 1.f), .72f);
+        // At the 33 ms UI cadence, 0.55 approximates GTK's 1 - exp(-24 * dt).
+        for (size_t i = 0; i + 1 < levels_.size(); ++i)
+            levels_[i] += .55f * (levels_[i+1] - levels_[i]);
+        const float level = std::pow(std::clamp(15.f * rms, 0.f, 1.f), .72f);
+        levels_.back() += .55f * (level - levels_.back());
     }
 
-    const float opacity = !pinned_ && duration && ms > duration - 170 ? float(duration-ms)/170.f :
-                          entering_ && ms < 110 ? .25f + .75f * float(ms)/110.f : 1.f;
+    const float opacity = entering_ ? .25f + .75f * float(ms)/110.f : 1.f;
     const float dpi = GetDpiForWindow(window_) / 96.f;
     SIZE size{std::lround(width*dpi), std::lround(height*dpi)};
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     if (GetMonitorInfoW(MonitorFromPoint(center_, MONITOR_DEFAULTTONEAREST), &monitor))
         work_ = monitor.rcWork;
-    // Leave room for the full recording pill when the idle button is dragged to an edge.
-    const LONG mx = (std::min)((work_.right - work_.left) / 2, std::lround(148*dpi));
-    const LONG my = (std::min)((work_.bottom - work_.top) / 2, std::lround(32*dpi));
+    // Clamp the whole scaled canvas when dragging near a work-area edge.
+    const LONG mx = (std::min)((work_.right - work_.left) / 2, (size.cx+1)/2);
+    const LONG my = (std::min)((work_.bottom - work_.top) / 2, (size.cy+1)/2);
     center_.x = std::clamp(center_.x, work_.left + mx, work_.right - mx);
     center_.y = std::clamp(center_.y, work_.top + my, work_.bottom - my);
-    POINT origin{center_.x - size.cx / 2, center_.y - std::lround(40*dpi)};
+    POINT origin{center_.x - size.cx / 2, center_.y - size.cy / 2};
     POINT source{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, static_cast<BYTE>(opacity * 255), AC_SRC_ALPHA};
 
@@ -304,7 +271,7 @@ void Hud::tick(float rms) {
             Gdiplus::Graphics g(&surface);
             g.Clear(Gdiplus::Color(0, 0, 0, 0));
             g.ScaleTransform(dpi, dpi);
-            paint(g, mode_, message_, levels_, float(ms) / 1000.f, hovering_);
+            paint(g, mode_, cancelled_, levels_, float(ms) / 1000.f, hovering_);
         }
         UpdateLayeredWindow(window_, nullptr, &origin, &size, dc, &source, 0, &blend, ULW_ALPHA);
         SelectObject(dc, old);

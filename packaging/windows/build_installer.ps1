@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $stage = Join-Path $root 'dist\windows-x64'
 $engine = Join-Path $root 'engine\qwen3-asr.cpp'
-foreach ($name in 'typevoice.exe', 'typevoice-server.exe', 'WebView2Loader.dll', 'WebView2-LICENSE.txt', 'asr_zh.wav', 'download_model.ps1') {
+foreach ($name in 'typevoice.exe', 'typevoice-server.exe', 'WebView2Loader.dll', 'WebView2-LICENSE.txt', 'asr_zh.wav', 'download_model.ps1',
+                  'llama\llama-server.exe', 'llama\LICENSE-llama.cpp', 'llama\LICENSE-LLVM-OpenMP') {
     if (-not (Test-Path -LiteralPath "$stage\$name" -PathType Leaf)) {
         throw "Missing $stage\$name. Run packaging\build_windows.ps1 first."
     }
@@ -39,7 +40,8 @@ $copyright = Get-Content -Encoding UTF8 -LiteralPath "$engine\third_party\httpli
     Where-Object { $_ -match 'Copyright \(c\)' } | Select-Object -First 1
 if (-not $copyright -or $qwen -notmatch 'MIT License') { throw 'Check third-party licenses before bundling.' }
 $http = $qwen -replace 'Copyright \(c\)[^\r\n]+', ($copyright -replace '^//\s*', '')
-@('qwen3-asr.cpp', $qwen, 'ggml', $ggml, 'cpp-httplib', $http) |
+@('qwen3-asr.cpp', $qwen, 'ggml', $ggml, 'cpp-httplib', $http,
+  'llama.cpp b13718: see llama\LICENSE-llama.cpp and llama\LICENSE-LLVM-OpenMP') |
     Set-Content -Encoding UTF8 -LiteralPath "$stage\THIRD_PARTY_NOTICES.txt"
 
 & $MakeNSIS /V3 /WX "$PSScriptRoot\typevoice.nsi"

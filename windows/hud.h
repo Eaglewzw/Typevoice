@@ -34,11 +34,11 @@ private:
     POINT down_{}, anchor_{}, center_{};
     RECT work_{};
     Mode mode_ = Mode::Recording;
-    std::wstring message_;
+    bool cancelled_ = false;
     ULONGLONG started_ = 0;
     bool visible_ = false;
     bool entering_ = false;
-    std::array<float, 12> levels_{};
+    std::array<float, 7> levels_{};
 };
 
 }  // namespace typevoice
