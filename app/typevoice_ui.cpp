@@ -471,7 +471,7 @@ void MainWindow::remove_entry(const std::string& id) {
     if (id == playing_id_) stop_playback();
     auto* dialog =
         gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
-                               GTK_BUTTONS_OK_CANCEL, "删除这条历史、录音和对应的语音训练样本？单独保存的文字纠错样本和个人记忆会保留。");
+                               GTK_BUTTONS_OK_CANCEL, "删除这条历史、录音及训练目录中的对应样本？独立的纠错日志和个人记忆会保留。");
     bool yes = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (!yes) return;

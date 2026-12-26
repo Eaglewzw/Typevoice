@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -148,6 +149,46 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     return lstat(a.c_str(), &src) == 0 && lstat(b.c_str(), &dst) == 0 &&
            S_ISREG(src.st_mode) && src.st_dev == dst.st_dev && src.st_ino == dst.st_ino;
 }
+
+// Stage both exports before replacing either file. Readers always see
+// complete JSON lines, even when a sync fails midway through the history.
+class TrainingFile {
+    std::filesystem::path path_;
+    std::string temp_;
+    FILE* file_ = nullptr;
+
+public:
+    explicit TrainingFile(const std::filesystem::path& path) : path_(path) {
+        struct stat st{};
+        if (lstat(path.c_str(), &st) == 0 ? !S_ISREG(st.st_mode) : errno != ENOENT) return;
+        auto tmp = path.string() + ".XXXXXX";
+        int fd = mkstemp(tmp.data());  // 0600
+        if (fd < 0) return;
+        temp_ = std::move(tmp);
+        file_ = fdopen(fd, "w");
+        if (!file_) close(fd);
+    }
+    TrainingFile(const TrainingFile&) = delete;
+    TrainingFile& operator=(const TrainingFile&) = delete;
+    ~TrainingFile() {
+        if (file_) fclose(file_);
+        if (!temp_.empty()) unlink(temp_.c_str());
+    }
+    bool append(const std::string& line) {
+        return file_ && fwrite(line.data(), 1, line.size(), file_) == line.size();
+    }
+    bool finish() {
+        if (!file_ || fflush(file_) || fsync(fileno(file_))) return false;
+        int result = fclose(file_);
+        file_ = nullptr;
+        return result == 0;
+    }
+    bool publish() {
+        if (rename(temp_.c_str(), path_.c_str()) != 0) return false;
+        temp_.clear();
+        return true;
+    }
+};
 } // namespace
 
 std::filesystem::path training_directory() {
@@ -217,8 +258,8 @@ bool remove_recording(const std::string& id) {
     return (unlink(path.c_str()) == 0 || errno == ENOENT) && removed;
 }
 
-// Only complete model outputs belong in this dataset. User edits and
-// personal-memory replays must never become the model's initial prediction.
+// The audio manifest preserves the first model output. The text-only
+// fine-tuning pairs use the latest saved correction as the sole target.
 bool write_training_data(const std::vector<HistoryEntry>& entries) {
     std::lock_guard lock(training_mutex);
     if (!std::getenv("HOME")) return false;
@@ -231,45 +272,36 @@ bool write_training_data(const std::vector<HistoryEntry>& entries) {
     std::map<std::string, const Correction*> by_id;
     for (const auto& edit : edits) by_id.emplace(edit.id, &edit);
 
-    auto tmp = (root / ".manifest-XXXXXX").string();
-    int fd = mkstemp(tmp.data());
-    if (fd < 0) return false;
-    FILE* out = fdopen(fd, "w");
-    if (!out) {
-        close(fd);
-        unlink(tmp.c_str());
-        return false;
-    }
-    bool ok = true;
+    TrainingFile manifest(root / "manifest.jsonl"), sft(root / "polish_sft.jsonl");
     std::set<std::string> seen;
     for (const auto& entry : entries) {
-        if (entry.raw_text.empty() || (entry.polish_status != "applied" && entry.polish_status != "reviewed")
-            || !recording_seconds(entry.id)) continue;
+        if (entry.id.empty() || entry.raw_text.empty() || !seen.insert(entry.id).second) continue;
         const auto it = by_id.find(entry.id);
-        if (it != by_id.end() && it->second->raw != entry.raw_text) continue;
-        const auto& first = it == by_id.end() ? entry.text : it->second->polished;
-        if (first.empty() || !seen.insert(entry.id).second) continue;
+        const Correction* edit = it == by_id.end() ? nullptr : it->second;
+        if (edit && edit->raw != entry.raw_text) continue;
+        const auto& first = edit ? edit->polished : entry.text;
+        // The memory checkbox controls retrieval only. Saving an unchanged
+        // draft (e.g. to change that checkbox) is not a human correction.
+        std::string target = "null";
+        if (edit && edit->corrected != first) {
+            target = "\"" + json_escape(edit->corrected) + "\"";
+            if (!sft.append("{\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape(entry.raw_text)
+                            + "\"},{\"role\":\"assistant\",\"content\":" + target + "}]}\n")) return false;
+        }
+        if (first.empty() || (entry.polish_status != "applied" && entry.polish_status != "reviewed")
+            || !recording_seconds(entry.id)) continue;
         auto src = recording_path(entry.id);
         auto dst = audio / src.filename();
         // A real, portable directory tree without duplicating WAV data.
         // Never overwrite or follow an unrelated file at the target path.
-        if (!same_file(src, dst) && link(src.c_str(), dst.c_str()) != 0) {
-            ok = false;
-            break;
-        }
+        if (!same_file(src, dst) && link(src.c_str(), dst.c_str()) != 0) return false;
         auto line = std::string("{\"audio\":\"audio/") + src.filename().string() +
                     "\",\"raw_text\":\"" + json_escape(entry.raw_text) +
-                    "\",\"polished_text\":\"" + json_escape(first) + "\"}\n";
-        if (fwrite(line.data(), 1, line.size(), out) != line.size()) {
-            ok = false;
-            break;
-        }
+                    "\",\"polished_text\":\"" + json_escape(first) +
+                    "\",\"corrected_text\":" + target + "}\n";
+        if (!manifest.append(line)) return false;
     }
-    ok = ok && fflush(out) == 0 && fsync(fd) == 0;
-    if (fclose(out) == 0 && ok && rename(tmp.c_str(), (root / "manifest.jsonl").c_str()) == 0)
-        return true;
-    unlink(tmp.c_str());
-    return false;
+    return manifest.finish() && sft.finish() && manifest.publish() && sft.publish();
 }
 
 bool play_recording(const std::string& id, const std::atomic<unsigned>& generation, unsigned token) {
