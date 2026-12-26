@@ -1,4 +1,5 @@
 #include "wav.h"
+#include "asr_argmax.h"
 #include "../common/history_text.h"
 #include "../common/json_string.h"
 
@@ -6,6 +7,8 @@
 #include <fstream>
 #include <iostream>
 #include <numeric>
+#include <limits>
+#include <random>
 
 // Keep checks enabled in Release builds.
 #define CHECK(test) do { if (!(test)) { \
@@ -15,6 +18,21 @@
 int main(int argc, char** argv) {
     using namespace typevoice;
     CHECK(argc == 2);
+    // Include unaligned input, duplicate maxima, incomplete blocks and NaNs.
+    std::mt19937 rng(23);
+    std::vector<float> scores(151937);
+    for (int count : {1, 15, 16, 17, 31, 32, 47, 129, 151936}) {
+        for (int trial = 0; trial < 64; ++trial) {
+            auto* p = scores.data() + 1;
+            for (int i = 0; i < count; ++i) p[i] = float(int(rng() % 101) - 50);
+            if (trial < 32) p[trial % count] = std::numeric_limits<float>::quiet_NaN();
+            if (trial == 33) p[count - 1] = std::numeric_limits<float>::infinity();
+            if (trial == 34) std::iota(p, p + count, 0.0f);
+            int expected = 0;
+            for (int i = 1; i < count; ++i) if (p[i] > p[expected]) expected = i;
+            CHECK(best_token(p, count) == expected);
+        }
+    }
     std::wstring error;
     std::vector<int16_t> pcm;
     CHECK(read_wav(argv[1], pcm, error));

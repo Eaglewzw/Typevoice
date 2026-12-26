@@ -27,20 +27,22 @@ add_subdirectory("${ENGINE}/ggml" ggml EXCLUDE_FROM_ALL)
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 set(encoder_loader "${ENGINE}/src/gguf_loader.cpp")
 set(decoder_loader "${ENGINE}/src/text_decoder.cpp")
+set(asr_source "${ENGINE}/src/qwen3_asr.cpp")
 if(GGML_VULKAN)
     # The pinned upstream loaders keep a read-only mapping even after copying
     # every weight to a device buffer. Patch only the Windows Vulkan build.
     include(vram_loaders.cmake)
     typevoice_vram_loader(encoder_loader model)
     typevoice_vram_loader(decoder_loader model_)
+    typevoice_vulkan_sampler(asr_source)
 endif()
 add_library(asr STATIC
-    "${ENGINE}/src/qwen3_asr.cpp"
+    "${asr_source}"
     "${ENGINE}/src/audio_encoder.cpp"
     "${encoder_loader}"
     "${ENGINE}/src/mel_spectrogram.cpp"
     "${decoder_loader}")
-target_include_directories(asr PUBLIC "${ENGINE}/include" "${ENGINE}/src" PRIVATE "${ENGINE}/ggml/src")
+target_include_directories(asr PUBLIC "${ENGINE}/include" "${ENGINE}/src" PRIVATE "${ENGINE}/ggml/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(asr PUBLIC ggml)
 
 include_directories("${ENGINE}/third_party")
