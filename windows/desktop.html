@@ -235,11 +235,15 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
     <div class="row setting"><b>触发方式<small>按一下开始，再按一下结束。按 Esc 可取消。</small></b><select data-setting="hold" aria-label="触发方式"><option>按一下开始，再按一下结束</option><option>按住说话</option></select></div>
     <div class="row setting"><b>常驻悬浮窗<small>关闭时只在录音期间显示，结束后立即隐藏。</small></b><button role="switch" aria-label="常驻悬浮窗" class="toggle" data-setting="mini"></button></div>
     <div class="row setting">
-      <b>录音提示音<small>开始时轻响一声，结束或取消时音调降低。</small></b>
+      <b>录音提示音<small>在开始、结束或取消录音时播放。</small></b>
+      <button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button>
+    </div>
+    <div class="row setting" style="flex-wrap:wrap">
+      <b>提示音方案</b>
+      <select data-setting="soundTheme" aria-label="提示音方案"></select>
       <div class="actions">
         <button class="outline" data-action="preview-start">试听开始音</button>
         <button class="outline" data-action="preview-stop">试听结束音</button>
-        <button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button>
       </div>
     </div>
   </div>
@@ -599,6 +603,7 @@ function update(data){
  $("micName").textContent=data.devices[data.device];$("micName").title=$("micName").textContent;
  const devices=document.querySelector('[data-setting="device"]');
  devices.replaceChildren(...data.devices.map(name=>node("option",name)));
+ document.querySelector('[data-setting="soundTheme"]').replaceChildren(...data.soundThemes.map(name=>node("option",name)));
  document.querySelectorAll("[data-setting]").forEach(el=>{
    const v=data[el.dataset.setting];
    if(el.tagName==="SELECT")el.selectedIndex=v;

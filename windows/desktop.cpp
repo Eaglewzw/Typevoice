@@ -40,12 +40,49 @@ constexpr const char* languages[] = {"", "Chinese", "English", "Cantonese", "Jap
 constexpr UINT keys[] = {VK_RMENU, VK_LMENU, VK_MENU};
 enum class State { Loading, Ready, Recording, Processing, Offline };
 
-// Both the recorder and preferences use the same in-process WAV resources.
-// Never block the hotkey handler or fall back to a Windows notification.
-bool play_cue(int resource) {
-    return PlaySoundW(MAKEINTRESOURCEW(resource), GetModuleHandleW(nullptr),
-                      SND_RESOURCE | SND_ASYNC | SND_NODEFAULT) != FALSE;
-}
+// User-local sound pairs stay outside the executable. Resolve the saved name
+// against discovered folders only; the WebView can select an index, never a path.
+struct RecordingSounds {
+    std::vector<std::wstring> themes{L""};
+    size_t selected = 0;
+
+    void load() {
+        std::error_code ec;
+        fs::directory_iterator it(data_directory() / L"sounds", ec);
+        for (; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+            std::error_code err;
+            const auto& dir = it->path();
+            if (it->is_directory(err) && fs::is_regular_file(dir / L"start.wav", err) &&
+                fs::is_regular_file(dir / L"stop.wav", err))
+                themes.push_back(dir.filename().wstring());
+        }
+        std::sort(themes.begin()+1, themes.end());
+        wchar_t name[256]{};
+        GetPrivateProfileStringW(L"settings", L"SoundTheme", L"", name, 256,
+                                 (data_directory() / L"settings.ini").c_str());
+        auto match = std::find(themes.begin(), themes.end(), name);
+        if (match != themes.end()) selected = match - themes.begin();
+    }
+
+    bool select(size_t index) {
+        if (index >= themes.size() ||
+            !WritePrivateProfileStringW(L"settings", L"SoundTheme", themes[index].c_str(),
+                                        (data_directory() / L"settings.ini").c_str())) return false;
+        selected = index;
+        return true;
+    }
+
+    bool play(int resource) const {
+        constexpr DWORD flags = SND_ASYNC | SND_NODEFAULT;
+        if (selected) {
+            auto file = data_directory() / L"sounds" / themes[selected] /
+                        (resource == ID_SOUND_START ? L"start.wav" : L"stop.wav");
+            if (PlaySoundW(file.c_str(), nullptr, SND_FILENAME | flags)) return true;
+        }
+        return PlaySoundW(MAKEINTRESOURCEW(resource), GetModuleHandleW(nullptr),
+                          SND_RESOURCE | flags) != FALSE;
+    }
+};
 
 std::string utf8(const std::wstring& text);
 
@@ -179,6 +216,7 @@ class Desktop {
     Hud hud;
     AltKey alt;
     Preferences prefs;
+    RecordingSounds sounds;
     std::vector<Microphone> devices;
     std::deque<std::wstring> messages;
     std::deque<Correction> history;
@@ -209,7 +247,10 @@ class Desktop {
              << ",\"gpu\":" << prefs.gpu << ",\"mini\":" << prefs.mini
              << ",\"insert\":" << prefs.insert << ",\"language\":" << prefs.language
              << ",\"device\":" << prefs.device << ",\"keywords\":" << quote(keywords)
-             << ",\"devices\":[";
+             << ",\"soundTheme\":" << sounds.selected << ",\"soundThemes\":[\"内置提示音\"";
+        for (size_t i = 1; i < sounds.themes.size(); ++i)
+            json << "," << quote(utf8(sounds.themes[i]));
+        json << "],\"devices\":[";
         for (size_t i = 0; i < devices.size(); ++i)
             json << (i ? "," : "") << quote(utf8(devices[i].name));
         json << "]}";
@@ -301,6 +342,7 @@ class Desktop {
         fs::create_directories(data_directory() / L"models", ec);
         prefs.persist(true);
         if (!batch()) {
+            sounds.load();
             auto icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ID_ICON));
             SendMessageW(win, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
             SendMessageW(win, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
@@ -391,7 +433,7 @@ class Desktop {
         started = GetTickCount64();
         cancelKey = RegisterHotKey(win, kCancel, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
         if (!cancelKey) notify(L"Esc 已被占用，请用录音按钮停止。");
-        if (prefs.sound) play_cue(ID_SOUND_START);
+        if (prefs.sound) sounds.play(ID_SOUND_START);
         change(State::Recording, L"正在录音");
     }
 
@@ -402,7 +444,7 @@ class Desktop {
         hud.hide();
         UnregisterHotKey(win, kCancel);
         auto pcm = mic.stop();
-        if (prefs.sound) play_cue(ID_SOUND_STOP);
+        if (prefs.sound) sounds.play(ID_SOUND_STOP);
         if (cancel) {
             change(State::Ready);
             hud.show(Hud::Mode::Done, L"已取消");
@@ -476,6 +518,11 @@ class Desktop {
         else if (name == L"hold") prefs.hold = value;
         else if (name == L"insert") prefs.insert = value;
         else if (name == L"sound") prefs.sound = value;
+        else if (name == L"soundTheme") {
+            if (!sounds.select(size_t(value))) notify(L"无法保存提示音方案。");
+            sync();
+            return;
+        }
         else if (name == L"mini") {
             prefs.mini = value;
             hud.pin(win, kMiniToggle, prefs.mini);
@@ -599,7 +646,7 @@ class Desktop {
         else if (cmd == L"quit") EndDialog(win, 0);
         else if (cmd == L"folder") ShellExecuteW(win, L"open", data_directory().c_str(), nullptr, nullptr, SW_SHOW);
         else if (cmd == L"preview-start" || cmd == L"preview-stop") {
-            if (state != State::Recording && !play_cue(cmd == L"preview-start" ? ID_SOUND_START : ID_SOUND_STOP))
+            if (state != State::Recording && !sounds.play(cmd == L"preview-start" ? ID_SOUND_START : ID_SOUND_STOP))
                 notify(L"无法播放提示音，请检查音频输出设备。");
         }
         else if (cmd == L"restart" && (state == State::Ready || state == State::Offline)) launch();
