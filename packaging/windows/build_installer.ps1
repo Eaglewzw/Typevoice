@@ -1,4 +1,4 @@
-﻿# Build from the staged x64 applications. Supply -MakeNSIS for an existing toolchain
+# Build from the staged x64 applications. Supply -MakeNSIS for an existing toolchain
 # or -DownloadNSIS to fetch a project-local, checksum-verified compiler.
 [CmdletBinding()]
 param(
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $stage = Join-Path $root 'dist\windows-x64'
 $engine = Join-Path $root 'engine\qwen3-asr.cpp'
-foreach ($name in 'typevoice.exe', 'typevoice-server.exe') {
+foreach ($name in 'typevoice.exe', 'typevoice-server.exe', 'WebView2Loader.dll', 'WebView2-LICENSE.txt', 'asr_zh.wav', 'download_model.ps1') {
     if (-not (Test-Path -LiteralPath "$stage\$name" -PathType Leaf)) {
         throw "Missing $stage\$name. Run packaging\build_windows.ps1 first."
     }

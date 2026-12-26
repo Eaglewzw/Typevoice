@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# Usage: .\packaging\build_windows.ps1 [-MinGW]
-param([switch]$MinGW)
+# Usage: .\packaging\build_windows.ps1 [-MinGW] [-Vulkan]
+param([switch]$MinGW, [switch]$Vulkan)
 
 $ErrorActionPreference = 'Stop'
 $engine = 'engine/qwen3-asr.cpp'
@@ -51,10 +51,33 @@ try {
         throw "Existing ggml checkout differs from $ggmlRevision. Build Typevoice in a fresh checkout."
     }
 
-    Invoke-TypevoiceBuildTool cmake (@('-S', 'windows', '-B', $build) + $options)
+    # Keep a standalone CPU server for systems where the Vulkan loader is absent.
+    Invoke-TypevoiceBuildTool cmake (@('-S', 'windows', '-B', $build, '-DGGML_VULKAN=OFF') + $options)
     Invoke-TypevoiceBuildTool cmake @('--build', $build, '--config', 'Release', '--parallel')
+    if ($Vulkan) {
+        $gpuOptions = $options + @('-DGGML_VULKAN=ON')
+        if ($MinGW) {
+            & (Join-Path $PSScriptRoot 'download_vulkan.ps1')
+            $sdk = (Resolve-Path 'build/gputools/ucrt64').Path.Replace('\', '/')
+            $gpuOptions += "-DCMAKE_PREFIX_PATH=$sdk"
+            $gpuBin = 'build/gpu/bin'
+        } else {
+            if (-not $env:VULKAN_SDK) { throw 'Visual Studio GPU builds require the x64 Vulkan SDK.' }
+            $gpuBin = 'build/gpu/bin/Release'
+        }
+        Invoke-TypevoiceBuildTool cmake (@('-S', 'windows', '-B', 'build/gpu') + $gpuOptions)
+        Invoke-TypevoiceBuildTool cmake @('--build', 'build/gpu', '--target', 'typevoice-server', '--config', 'Release', '--parallel', '6')
+    }
+
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
-    Copy-Item -LiteralPath "$bin/typevoice.exe", "$bin/typevoice-server.exe", "assets/samples/asr_zh.wav", "packaging/download_model.ps1" -Destination $dist -Force
+    Copy-Item -LiteralPath "$bin/typevoice.exe", "$bin/typevoice-server.exe", "$bin/WebView2Loader.dll", "$bin/WebView2-LICENSE.txt", "assets/samples/asr_zh.wav", "packaging/download_model.ps1" -Destination $dist -Force
+    $gpuServer = "$dist/typevoice-server-vulkan.exe"
+    if ($Vulkan) {
+        Copy-Item -LiteralPath "$gpuBin/typevoice-server.exe" -Destination $gpuServer -Force
+    } elseif (Test-Path -LiteralPath $gpuServer -PathType Leaf) {
+        # A CPU-only rebuild should never ship a stale GPU binary.
+        Remove-Item -LiteralPath $gpuServer
+    }
     Write-Host "Windows x64 binaries ready in $dist"
 } finally {
     Pop-Location

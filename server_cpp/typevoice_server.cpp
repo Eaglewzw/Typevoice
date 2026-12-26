@@ -1,6 +1,7 @@
 #include "persona_engine.h"
 #include "../common/json_string.h"
 #include "qwen3_asr.h"
+#include "ggml-backend.h"
 #include "httplib.h"
 #ifdef _WIN32
 #include "../windows/server_ready.h"
@@ -28,31 +29,7 @@ void handle_signal(int) {
     if (g_server) g_server->stop();
 }
 
-std::string json_escape(const std::string& input) {
-    std::string out;
-    out.reserve(input.size() + 16);
-    for (unsigned char c : input) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += static_cast<char>(c);
-                }
-        }
-    }
-    return out;
-}
-
+using typevoice::json_escape;
 using typevoice::extract_json_string_field;
 
 bool extract_json_bool_field(const std::string& json, const std::string& key, bool default_val) {
@@ -363,6 +340,20 @@ int main(int argc, char** argv) {
     }
     double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load0).count();
 
+#ifdef _WIN32
+    // Pay the driver's first-use pipeline compilation cost before accepting dictation.
+    // This direct call never goes through history or persona learning.
+    if (notify && ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
+        PostMessageW(notify, typevoice::kServerWarming, GetCurrentProcessId(), 0);
+        std::vector<float> silence(4 * 16000);
+        qwen3_asr::transcribe_params warm;
+        warm.n_threads = n_threads;
+        warm.max_tokens = 4;
+        warm.print_timing = false;
+        if (!asr.transcribe(silence.data(), static_cast<int>(silence.size()), warm).success) return 1;
+    }
+#endif
+
     typevoice::PersonaEngine persona;
     persona.load();
 
@@ -384,9 +375,14 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    svr.Get("/health", [polish_port](const httplib::Request&, httplib::Response& res) {
+    auto gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+    std::string backend = gpu ? ggml_backend_dev_name(gpu) : "CPU";
+    std::string device = gpu ? ggml_backend_dev_description(gpu) : "";
+    std::cout << "[Typevoice] Backend: " << backend << " " << device << std::endl;
+    svr.Get("/health", [polish_port, backend, device](const httplib::Request&, httplib::Response& res) {
         std::string body = std::string("{\"status\":\"ok\",\"model_loaded\":true,\"engine\":\"qwen3-asr.cpp\",\"polish_enabled\":")
-                         + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true}";
+                         + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true"
+                         + ",\"backend\":\"" + json_escape(backend) + "\",\"device\":\"" + json_escape(device) + "\"}";
         res.set_content(body, "application/json");
     });
 

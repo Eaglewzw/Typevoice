@@ -1,4 +1,12 @@
 #include "data_path.h"
+#include "alt_key.h"
+#include "hud.h"
+#include "web_host.h"
+#include "../common/json_string.h"
+#include <objbase.h>
+#include <gdiplus.h>
+#include <algorithm>
+#include <sstream>
 #include "../common/history_text.h"
 #include "recorder.h"
 #include "resource.h"
@@ -20,10 +28,11 @@ namespace fs = std::filesystem;
 constexpr UINT kDone = WM_APP + 2;
 constexpr UINT kTray = WM_APP + 3;
 constexpr UINT kTimer = 1;
-constexpr int kTrigger = 1, kCancel = 2;
+constexpr UINT kWeb = WM_APP + 4, kMiniToggle = WM_APP + 5;
+constexpr int kCancel = 2;
 constexpr wchar_t kTitle[] = L"Typevoice  ·  本地语音输入";
 constexpr const char* languages[] = {"", "Chinese", "English", "Cantonese", "Japanese", "Korean"};
-constexpr UINT keys[] = {VK_F9, VK_F8, VK_F10};
+constexpr UINT keys[] = {VK_RMENU, VK_LMENU, VK_MENU};
 enum class State { Loading, Ready, Recording, Processing, Offline };
 
 struct Target {
@@ -64,147 +73,180 @@ struct Target {
     }
 };
 
+
+std::string utf8(const std::wstring& text) {
+    int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(size, '\0');
+    if (size) WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::string quote(const std::string& value) { return "\"" + json_escape(value) + "\""; }
+
+std::wstring embedded_page() {
+    auto mod = GetModuleHandleW(nullptr);
+    auto res = FindResourceW(mod, MAKEINTRESOURCEW(ID_HTML), RT_RCDATA);
+    if (!res) return {};
+    auto data = static_cast<const char*>(LockResource(LoadResource(mod, res)));
+    return data ? wide(std::string(data, SizeofResource(mod, res))) : L"";
+}
+
+bool copy_text(HWND owner, const std::wstring& text) {
+    if (text.empty()) return false;
+    const auto bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL buffer = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!buffer) return false;
+    void* dest = GlobalLock(buffer);
+    if (!dest) { GlobalFree(buffer); return false; }
+    memcpy(dest, text.c_str(), bytes);
+    GlobalUnlock(buffer);
+    bool ok = false;
+    if (OpenClipboard(owner)) {
+        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, buffer);
+        CloseClipboard();
+    }
+    if (!ok) GlobalFree(buffer);
+    return ok;
+}
+
+struct Preferences {
+    int device = 0, language = 0, key = 0;
+    bool hold = false, insert = true, sound = true, mini = true, gpu = true;
+
+    void persist(bool reading) {
+        auto file = data_directory() / L"settings.ini";
+        auto option = [&](const wchar_t* name, auto& field, int limit = 2) {
+            if (reading) {
+                int v = GetPrivateProfileIntW(L"settings", name, int(field), file.c_str());
+                if (v >= 0 && v < limit) field = v;
+            } else {
+                WritePrivateProfileStringW(L"settings", name, std::to_wstring(field).c_str(), file.c_str());
+            }
+        };
+        // Preserve microphone and mode from the previous Windows settings.
+        option(L"106", device, 65536);
+        option(L"107", language, std::size(languages));
+        option(L"109", hold);
+        option(L"110", insert);
+        option(L"117", sound);
+        option(L"AltSide", key, std::size(keys));
+        option(L"MiniWindow", mini);
+        option(L"PreferGPU", gpu);
+    }
+};
+
 class Desktop {
-    HWND win = nullptr, hud = nullptr;
+    HWND win = nullptr;
     NOTIFYICONDATAW tray{};
     UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    bool trayAdded = false, registered = false, held = false, background = false, cancelKey = false;
+    bool trayAdded = false, registered = false, held = false, cancelKey = false, pageReady = false;
+    bool gesture = false;
     State state = State::Offline;
     Service service;
     Recorder mic;
     Target target;
+    WebHost web;
+    Hud hud;
+    AltKey alt;
+    Preferences prefs;
     std::vector<Microphone> devices;
-    ULONGLONG started = 0, hideAt = 0;
+    std::deque<std::wstring> messages;
+    std::deque<std::string> history;
+    ULONGLONG started = 0;
     std::thread worker;
     Transcript result;
-    std::deque<std::wstring> history;
-    fs::path settings = data_directory() / L"settings.ini";
+    std::wstring status;
+    std::string backend, deviceName, keywords;
     fs::path batchInput, batchOutput;
-
     bool batch() const { return !batchInput.empty(); }
-    HWND control(int id) const { return GetDlgItem(win, id); }
-    bool checked(int id) const { return IsDlgButtonChecked(win, id) == BST_CHECKED; }
-    int selection(int id) const { return static_cast<int>(SendMessageW(control(id), CB_GETCURSEL, 0, 0)); }
-    void add(int id, const wchar_t* item) { SendMessageW(control(id), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item)); }
-    void select(int id, int index) {
-        if (SendMessageW(control(id), CB_SETCURSEL, index, 0) == CB_ERR)
-            SendMessageW(control(id), CB_SETCURSEL, 0, 0);
+
+    void notify(const std::wstring& message) {
+        web.send(wide("{\"toast\":" + quote(utf8(message)) + "}"));
     }
 
-    void status(const std::wstring& text) {
-        SetDlgItemTextW(win, ID_STATUS, text.c_str());
-        if (batch()) return;
-        if (!background && IsWindowVisible(win) && !IsIconic(win)) {
-            ShowWindow(hud, SW_HIDE);
-            return;
-        }
-        SetWindowTextW(hud, text.c_str());
-        RECT area{};
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-        int width = MulDiv(420, GetDpiForWindow(win), 96);
-        int height = MulDiv(64, GetDpiForWindow(win), 96);
-        SetWindowPos(hud, HWND_TOPMOST, (area.left + area.right - width) / 2, area.bottom - height - 32,
-                     width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        hideAt = (state == State::Recording || state == State::Processing) ? 0 : GetTickCount64() + 3000;
-    }
-
-    void change(State s, const std::wstring& text) {
-        state = s;
-        bool idle = s == State::Ready;
-        EnableWindow(control(ID_RECORD), idle || s == State::Recording);
-        SetDlgItemTextW(win, ID_RECORD, s == State::Recording ? L"停止并识别" : L"开始录音");
-        EnableWindow(control(ID_SAMPLE), idle);
-        for (int id : {ID_WAV, ID_MIC, ID_LANG, ID_KEY, ID_HOLD, ID_INSERT, ID_REFRESH, ID_SOUND})
-            EnableWindow(control(id), idle || (id != ID_WAV && s == State::Offline));
-        EnableWindow(control(ID_RETRY), s == State::Offline || idle);
-        status(text);
-        if (batch() && s == State::Offline) EndDialog(win, 1);
-    }
-
-    void reload_devices(int index) {
-        devices = microphones();
-        SendMessageW(control(ID_MIC), CB_RESETCONTENT, 0, 0);
-        for (auto& d : devices) add(ID_MIC, d.name.c_str());
-        select(ID_MIC, index);
-    }
-
-    void bind_key() {
-        UnregisterHotKey(win, kTrigger);
-        registered = RegisterHotKey(win, kTrigger, MOD_NOREPEAT, keys[selection(ID_KEY)]) != FALSE;
-        if (state == State::Ready) status(ready_text());
-    }
-
-    std::wstring ready_text() const {
-        if (!registered) return L"快捷键已被占用，请换一个键。仍可点击录音。";
-        return std::wstring(L"本地模型就绪。") + (checked(ID_HOLD) ? L"按住 " : L"轻按 ")
-             + L"F" + std::to_wstring(keys[selection(ID_KEY)] - VK_F1 + 1)
-             + (checked(ID_HOLD) ? L" 说话，松开识别。" : L" 开始，再按一次识别。");
-    }
-
-    void preferences(bool load) {
-        for (int id : {ID_MIC, ID_KEY, ID_LANG, ID_HOLD, ID_INSERT, ID_SOUND}) {
-            bool combo = id == ID_MIC || id == ID_KEY || id == ID_LANG;
-            auto name = std::to_wstring(id);
-            if (load) {
-                int value = GetPrivateProfileIntW(L"settings", name.c_str(), id == ID_INSERT || id == ID_SOUND,
-                                                   settings.c_str());
-                if (combo) select(id, value);
-                else CheckDlgButton(win, id, value ? BST_CHECKED : BST_UNCHECKED);
-            } else {
-                auto value = std::to_wstring(combo ? selection(id) : int(checked(id)));
-                WritePrivateProfileStringW(L"settings", name.c_str(), value.c_str(), settings.c_str());
-            }
-        }
-    }
-
-    void launch() {
-        started = GetTickCount64();
-        change(State::Loading, L"正在加载本地模型…");
-        auto error = service.launch(win);
-        if (!error.empty()) change(State::Offline, error);
-    }
-
-    void show_result(const std::wstring& text) {
-        std::wstring display;
-        for (wchar_t c : text) {
-            if (c == L'\n') display += L'\r';
-            display += c;
-        }
-        SetDlgItemTextW(win, ID_RESULT, display.c_str());
-        EnableWindow(control(ID_COPY), !text.empty());
+    void sync() {
+        if (!pageReady) return;
+        std::ostringstream json;
+        json << "{\"state\":" << int(state) << ",\"status\":" << quote(utf8(status))
+             << ",\"backend\":" << quote(backend) << ",\"deviceName\":" << quote(deviceName)
+             << ",\"key\":" << prefs.key << ",\"registered\":" << registered
+             << ",\"hold\":" << prefs.hold << ",\"sound\":" << prefs.sound
+             << ",\"gpu\":" << prefs.gpu << ",\"mini\":" << prefs.mini
+             << ",\"insert\":" << prefs.insert << ",\"language\":" << prefs.language
+             << ",\"device\":" << prefs.device << ",\"keywords\":" << quote(keywords)
+             << ",\"devices\":[";
+        for (size_t i = 0; i < devices.size(); ++i)
+            json << (i ? "," : "") << quote(utf8(devices[i].name));
+        json << "]}";
+        web.send(wide(json.str()));
     }
 
     void load_history() {
+        if (!pageReady) return;
+        history.clear();
         std::ifstream file(data_directory() / L"history.tsv");
         std::deque<std::string> rows;
-        std::string row;
-        while (std::getline(file, row)) {
-            rows.push_front(row);
-            if (rows.size() > 50) rows.pop_back();
+        std::string line;
+        long long sessions = 0, chars = 0, latency = 0;
+        while (std::getline(file, line)) {
+            std::istringstream stream(line);
+            std::string id, date, time, language, ms, text;
+            if (!std::getline(stream, id, '\t') || !std::getline(stream, date, '\t') ||
+                !std::getline(stream, time, '\t') || !std::getline(stream, language, '\t') ||
+                !std::getline(stream, ms, '\t') || !std::getline(stream, text, '\t')) continue;
+            text = decode_history_text(text);
+            ++sessions;
+            for (unsigned char c : text) if ((c & 0xc0) != 0x80 && c > 32) ++chars;
+            latency += std::clamp(std::atoll(ms.c_str()), 0LL, 3600000LL);
+            rows.push_front("[" + quote(date) + "," + quote(time) + "," + quote(ms) + "," + quote(text) + "]");
+            history.push_front(std::move(text));
+            if (rows.size() > 500) { rows.pop_back(); history.pop_back(); }
         }
-        history.clear();
-        SendDlgItemMessageW(win, ID_HISTORY, CB_RESETCONTENT, 0, 0);
-        add(ID_HISTORY, L"最近的识别记录");
-        for (auto& line : rows) {
-            size_t first = line.find('\t');
-            if (first == std::string::npos) continue;
-            size_t pos = first;
-            for (int i = 0; i < 4 && pos != std::string::npos; ++i) pos = line.find('\t', pos + 1);
-            if (pos == std::string::npos) continue;
-            auto text = wide(decode_history_text(line.substr(pos + 1, line.find('\t', pos + 1) - pos - 1)));
-            auto label = wide(line.substr(first + 1, 19)) + L"   " + text.substr(0, text.find(L'\n'));
-            for (auto& c : label) if (c == L'\t') c = L' ';
-            add(ID_HISTORY, label.c_str());
-            history.push_back(std::move(text));
+        std::ostringstream json;
+        json << "{\"sessions\":" << sessions << ",\"chars\":" << chars
+             << ",\"latency\":" << (sessions ? latency / sessions : 0) << ",\"history\":[";
+        for (size_t i = 0; i < rows.size(); ++i) json << (i ? "," : "") << rows[i];
+        json << "]}";
+        web.send(wide(json.str()));
+    }
+
+    void change(State next, const std::wstring& text = L"") {
+        state = next;
+        status = text;
+        sync();
+        if (batch()) {
+            if (state == State::Offline) EndDialog(win, 1);
+        } else if (state == State::Recording) hud.show(Hud::Mode::Recording);
+        else if (state == State::Processing) hud.show(Hud::Mode::Processing);
+        else if (state == State::Offline) hud.show(Hud::Mode::Error, L"服务未就绪");
+    }
+
+    void launch(bool allowGpu = true) {
+        backend.clear();
+        deviceName.clear();
+        started = GetTickCount64();
+        change(State::Loading, L"正在加载本地模型…");
+        auto error = service.launch(win, allowGpu && prefs.gpu);
+        if (!error.empty() && allowGpu && service.gpu_process()) return launch(false);
+        if (!error.empty()) change(State::Offline, error);
+    }
+
+    void ready() {
+        if (!batch()) {
+            const auto health = service.metadata(L"/health");
+            backend = extract_json_string_field(health, "backend");
+            deviceName = extract_json_string_field(health, "device");
+            keywords = extract_json_string_field(service.metadata(L"/persona"), "keywords");
         }
-        select(ID_HISTORY, 0);
-        EnableWindow(control(ID_HISTORY), !history.empty());
+        change(State::Ready);
+        if (batch()) open_audio(batchInput);
     }
 
     void init(HWND dialog) {
         win = dialog;
         std::error_code ec;
         fs::create_directories(data_directory() / L"models", ec);
+        prefs.persist(true);
         if (!batch()) {
             auto icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ID_ICON));
             SendMessageW(win, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
@@ -217,31 +259,38 @@ class Desktop {
             tray.uCallbackMessage = kTray;
             lstrcpyW(tray.szTip, L"Typevoice");
             trayAdded = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
-            hud = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                L"STATIC", L"", WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX,
-                0, 0, 0, 0, win, nullptr, GetModuleHandleW(nullptr), nullptr);
-            SendMessageW(hud, WM_SETFONT, SendMessageW(win, WM_GETFONT, 0, 0), TRUE);
-            reload_devices(0);
-            for (auto name : {L"自动识别", L"中文", L"English", L"粤语", L"日本語", L"한국어"}) add(ID_LANG, name);
-            for (auto key : {L"F9", L"F8", L"F10"}) add(ID_KEY, key);
-            preferences(true);
-            bind_key();
-            load_history();
-            EnableWindow(control(ID_COPY), FALSE);
+            devices = microphones();
+            if (size_t(prefs.device) >= devices.size()) prefs.device = 0;
+            registered = alt.bind(win, keys[prefs.key]);
+            int dpi = GetDpiForWindow(win);
+            MONITORINFO monitor{sizeof(monitor)};
+            GetMonitorInfoW(MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST), &monitor);
+            auto area = monitor.rcWork;
+            auto w = std::min<int>(MulDiv(1030, dpi, 96), area.right-area.left);
+            auto h = std::min<int>(MulDiv(708, dpi, 96), area.bottom-area.top);
+            SetWindowPos(win, nullptr, (area.left+area.right-w)/2, (area.top+area.bottom-h)/2,
+                         w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            auto message = [this](const std::wstring& command) {
+                messages.push_back(command);
+                PostMessageW(win, kWeb, 0, 0);
+            };
+            if (!web.start(win, embedded_page(), message)) message(L"webview-failed");
             ShowWindow(win, SW_SHOW);
+            hud.pin(win, kMiniToggle, prefs.mini);
         }
-        SetTimer(win, kTimer, 80, nullptr);
+        SetTimer(win, kTimer, 33, nullptr);
         launch();
     }
 
     void recognize(std::vector<int16_t> samples) {
         if (samples.size() < kMinRecordMs * kSampleRate / 1000) {
-            change(State::Ready, L"录音太短，请再试一次。");
+            change(State::Ready);
             if (batch()) EndDialog(win, 2);
+            else hud.show(Hud::Mode::Error, L"录音太短");
             return;
         }
-        change(State::Processing, L"正在本地识别…");
-        auto lang = batch() ? "" : languages[selection(ID_LANG)];
+        change(State::Processing, L"正在识别…");
+        auto lang = batch() ? "" : languages[prefs.language];
         worker = std::thread([this, lang, samples = std::move(samples)] {
             result = service.transcribe(samples, lang);
             PostMessageW(win, kDone, 0, 0);
@@ -258,50 +307,58 @@ class Desktop {
             EndDialog(win, output ? 0 : 4);
             return;
         }
+        change(State::Ready);
         if (!result.error.empty()) {
-            change(State::Ready, result.error);
+            notify(result.error);
+            hud.show(Hud::Mode::Error, result.error);
             return;
         }
-        std::wstring text = wide(result.text);
-        bool sent = target.insert(text);
-        show_result(text);
-        std::wstring msg = sent ? L"已发送到原窗口" : L"识别完成，可复制结果";
-        if (!append_history(result)) msg += L"（历史保存失败）";
-        else load_history();
-        change(State::Ready, msg + L"  ·  " + std::to_wstring(result.elapsed_ms) + L" ms");
+        bool sent = target.insert(wide(result.text));
+        if (append_history(result)) load_history();
+        else {
+            notify(L"历史保存失败，请复制本次结果。");
+            web.send(wide("{\"unsaved\":" + quote(result.text) + "}"));
+        }
+        hud.show(Hud::Mode::Done, sent ? L"已输入" : L"识别完成");
     }
 
     void start(bool hotkey) {
         if (state != State::Ready || batch() || !IsWindowEnabled(win)) return;
         target = {};
-        background = hotkey && GetForegroundWindow() != win;
-        if (background && checked(ID_INSERT)) target = Target::current();
+        if (prefs.insert && GetForegroundWindow() != win) target = Target::current();
         std::wstring error;
-        if (!mic.start(devices[selection(ID_MIC)].id, error)) { status(error); return; }
-        held = hotkey && checked(ID_HOLD);
+        if (!mic.start(devices[prefs.device].id, error)) {
+            notify(error);
+            hud.show(Hud::Mode::Error, L"麦克风打开失败");
+            return;
+        }
+        held = hotkey && prefs.hold;
         started = GetTickCount64();
         cancelKey = RegisterHotKey(win, kCancel, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
-        if (checked(ID_SOUND)) MessageBeep(MB_OK);
-        change(State::Recording, L"正在录音…");
+        if (!cancelKey) notify(L"Esc 已被占用，请用录音按钮停止。");
+        if (prefs.sound) MessageBeep(MB_OK);
+        change(State::Recording, L"正在录音");
     }
 
     void stop(bool cancel) {
         if (state != State::Recording) return;
+        held = false;
         UnregisterHotKey(win, kCancel);
         auto pcm = mic.stop();
-        if (checked(ID_SOUND)) MessageBeep(MB_OK);
-        if (cancel) change(State::Ready, L"录音已取消");
-        else recognize(std::move(pcm));
+        if (prefs.sound) MessageBeep(MB_OK);
+        if (cancel) {
+            change(State::Ready);
+            hud.show(Hud::Mode::Done, L"已取消");
+        } else recognize(std::move(pcm));
     }
 
     void open_audio(fs::path path) {
         target = {};
-        background = false;
         std::wstring error;
         std::vector<int16_t> pcm;
         if (read_wav(path, pcm, error)) recognize(std::move(pcm));
         else {
-            status(error);
+            if (!batch()) notify(error);
             if (batch()) EndDialog(win, 2);
         }
     }
@@ -318,63 +375,111 @@ class Desktop {
     }
 
     void tick() {
-        auto now = GetTickCount64();
-        if (hideAt && now >= hideAt) {
-            hideAt = 0;
-            ShowWindow(hud, SW_HIDE);
-            background = false;
-        }
+        const auto elapsed = GetTickCount64() - started;
+        if (!batch()) hud.tick(mic.rms());
         if (state == State::Offline || state == State::Processing) return;
-        if (!service.running() || (state == State::Loading && now - started > 120000)) {
+        if (!service.running() || (state == State::Loading && elapsed > 120000)) {
             if (state == State::Recording) stop(true);
+            if (service.gpu_process()) return launch(false);
             service.stop();
-            change(State::Offline, L"服务未启动，请检查模型、可用内存和 CPU，再重启服务。");
-        } else if (state == State::Recording) {
-            if (mic.full() || now - started >= kMaxRecordSec * 1000 ||
-                (held && !(GetAsyncKeyState(keys[selection(ID_KEY)]) & 0x8000))) {
-                stop(false);
-            } else {
-                status(L"正在录音  " + std::to_wstring((now - started) / 1000) + (cancelKey ? L" 秒  ·  Esc 取消" : L" 秒  ·  Esc 已被占用"));
+            change(State::Offline, L"服务启动失败，请检查模型和可用内存。");
+        } else if (state == State::Recording && (mic.full() || elapsed >= kMaxRecordSec * 1000)) {
+            stop(false);
+        }
+    }
+
+    void hide() { ShowWindow(win, trayAdded ? SW_HIDE : SW_MINIMIZE); }
+
+    void toggle() {
+        if (state == State::Loading || state == State::Offline) {
+            if (!batch()) hud.show(Hud::Mode::Error, status);
+            return;
+        }
+        if (state == State::Recording) stop(false);
+        else start(false);
+    }
+
+    void configure(const std::wstring& name, int value) {
+        if (state != State::Ready && state != State::Offline) return;
+        if (name == L"key" && size_t(value) < std::size(keys)) {
+            gesture = false;
+            prefs.key = value;
+            registered = alt.bind(win, keys[prefs.key]);
+        } else if (name == L"language" && size_t(value) < std::size(languages)) prefs.language = value;
+        else if (name == L"device" && size_t(value) < devices.size()) prefs.device = value;
+        else if (name == L"hold") prefs.hold = value;
+        else if (name == L"insert") prefs.insert = value;
+        else if (name == L"sound") prefs.sound = value;
+        else if (name == L"mini") {
+            prefs.mini = value;
+            hud.pin(win, kMiniToggle, prefs.mini);
+        } else if (name == L"gpu") {
+            prefs.gpu = value;
+            launch();
+        } else return;
+        prefs.persist(false);
+        sync();
+    }
+
+    void command(const std::wstring& cmd) {
+        if (cmd == L"webview-failed") {
+            MessageBoxW(win, L"界面启动失败，请安装或修复 Microsoft Edge WebView2 运行时。", L"Typevoice", MB_ICONERROR);
+            EndDialog(win, 6);
+            return;
+        }
+        if (cmd == L"ready") {
+            pageReady = true;
+            sync();
+            load_history();
+        } else if (cmd == L"toggle") toggle();
+        else if (cmd == L"cancel") stop(true);
+        else if (cmd == L"tray") hide();
+        else if (cmd == L"quit") EndDialog(win, 0);
+        else if (cmd == L"folder") ShellExecuteW(win, L"open", data_directory().c_str(), nullptr, nullptr, SW_SHOW);
+        else if (cmd == L"restart" && (state == State::Ready || state == State::Offline)) launch();
+        else if (cmd == L"file" && state == State::Ready) choose_file();
+        else if (cmd == L"sample" && state == State::Ready) open_audio(program_dir() / L"asr_zh.wav");
+        else if (cmd == L"refresh" && state != State::Recording) {
+            devices = microphones();
+            prefs.device = 0;
+            prefs.persist(false);
+            sync();
+        } else if (cmd.starts_with(L"copy:")) {
+            size_t index = std::wcstoul(cmd.c_str()+5, nullptr, 10);
+            if (index < history.size()) notify(copy_text(win, wide(history[index])) ? L"已复制" : L"剪贴板忙，请重试");
+        } else if (cmd.starts_with(L"words:") && state == State::Ready && cmd.size() < 65536) {
+            auto request = "{\"keywords\":" + quote(utf8(cmd.substr(6))) + "}";
+            auto response = service.metadata(L"/persona", request);
+            if (response.empty()) notify(L"词典保存失败，请重试");
+            else {
+                keywords = extract_json_string_field(response, "keywords");
+                notify(L"词典已更新");
+                sync();
             }
+        } else if (auto split = cmd.find(L':'); split != std::wstring::npos) {
+            configure(cmd.substr(0, split), _wtoi(cmd.c_str()+split+1));
         }
     }
 
-    void close_to_tray() {
-        if (state == State::Recording) stop(true);
-        ShowWindow(win, trayAdded ? SW_HIDE : SW_MINIMIZE);
-    }
-
-    void command(int id, int code) {
-        if (batch()) return;
-        if ((id == ID_WAV || id == ID_SAMPLE) && state != State::Ready) return;
-        if (id == ID_HISTORY && code == CBN_SELCHANGE) {
-            int i = selection(id);
-            if (i > 0 && size_t(i) <= history.size()) show_result(history[i - 1]);
-            else show_result(wide(result.text));
-            return;
-        }
-        if (code == CBN_SELCHANGE || ((id == ID_HOLD || id == ID_INSERT || id == ID_SOUND) && code == BN_CLICKED)) {
-            preferences(false);
-            if (id == ID_KEY) bind_key();
-            if (id == ID_HOLD && state == State::Ready) status(ready_text());
-            return;
-        }
-        switch (id) {
-            case ID_RECORD: state == State::Recording ? stop(false) : start(false); break;
-            case IDCANCEL: if (state == State::Recording) stop(true); else close_to_tray(); break;
-            case ID_TRAY: close_to_tray(); break;
-            case ID_QUIT: EndDialog(win, 0); break;
-            case ID_REFRESH: reload_devices(0); preferences(false); break;
-            case ID_WAV: choose_file(); break;
-            case ID_SAMPLE: open_audio(program_dir() / L"asr_zh.wav"); break;
-            case ID_COPY:
-                SendDlgItemMessageW(win, ID_RESULT, EM_SETSEL, 0, -1);
-                SendDlgItemMessageW(win, ID_RESULT, WM_COPY, 0, 0);
-                status(L"已复制识别结果");
-                break;
-            case ID_DATA: ShellExecuteW(win, L"open", data_directory().c_str(), nullptr, nullptr, SW_SHOW); break;
-            case ID_RETRY: if (state == State::Ready || state == State::Offline) launch(); break;
-        }
+    void tray_menu() {
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, ID_TRAY, L"打开 Typevoice");
+        HMENU audio = CreatePopupMenu();
+        for (size_t i = 0; i < devices.size(); ++i)
+            AppendMenuW(audio, MF_STRING | (i == size_t(prefs.device) ? MF_CHECKED : 0),
+                        ID_MIC_FIRST+i, devices[i].name.c_str());
+        AppendMenuW(menu, MF_POPUP | (state == State::Ready ? 0 : MF_GRAYED),
+                    reinterpret_cast<UINT_PTR>(audio), L"选择麦克风");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, ID_QUIT, L"退出");
+        POINT p{};
+        GetCursorPos(&p);
+        SetForegroundWindow(win);
+        int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, win, nullptr);
+        DestroyMenu(menu);
+        if (choice == ID_TRAY) ShowWindow(win, SW_RESTORE);
+        if (choice == ID_QUIT) EndDialog(win, 0);
+        if (choice >= ID_MIC_FIRST) configure(L"device", choice - ID_MIC_FIRST);
     }
 
     INT_PTR handle(UINT msg, WPARAM w, LPARAM l) {
@@ -387,42 +492,64 @@ class Desktop {
             case WM_WINDOWPOSCHANGING:
                 if (batch()) reinterpret_cast<WINDOWPOS*>(l)->flags &= ~SWP_SHOWWINDOW;
                 return FALSE;
+            case WM_GETMINMAXINFO: {
+                auto info = reinterpret_cast<MINMAXINFO*>(l);
+                info->ptMinTrackSize = {MulDiv(800, GetDpiForWindow(win), 96), MulDiv(540, GetDpiForWindow(win), 96)};
+                break;
+            }
+            case WM_SIZE: if (w != SIZE_MINIMIZED) web.resize(); break;
+            case kServerWarming:
+                if (state == State::Loading && service.gpu_process())
+                    change(State::Loading, L"GPU 预热中…");
+                break;
             case kServerReady:
-                if (state == State::Loading && service.ready(static_cast<DWORD>(w), static_cast<int>(l))) {
-                    change(State::Ready, batch() ? L"" : ready_text());
-                    if (batch()) open_audio(batchInput);
-                }
+                if (state == State::Loading && service.ready(static_cast<DWORD>(w), static_cast<int>(l))) ready();
                 break;
             case kDone: if (worker.joinable()) finish(); break;
-            case WM_HOTKEY:
-                if (w == kCancel) stop(true);
-                else if (w == kTrigger) state == State::Recording ? stop(false) : start(true);
+            case kWeb:
+                if (!messages.empty()) {
+                    auto cmd = std::move(messages.front());
+                    messages.pop_front();
+                    command(cmd);
+                }
                 break;
-            case WM_TIMER: tick(); break;
-            case WM_COMMAND: command(LOWORD(w), HIWORD(w)); break;
-            case WM_CLOSE: close_to_tray(); break;
+            case kAltPressed:
+                gesture = (state == State::Ready || state == State::Recording) && IsWindowEnabled(win);
+                if (gesture && prefs.hold) start(true);
+                else if (state == State::Loading || state == State::Offline) toggle();
+                break;
+            case kAltReleased:
+                if (gesture) {
+                    if (!prefs.hold) toggle();
+                    else if (held) stop(false);
+                }
+                gesture = false;
+                break;
+            case kAltCancelled:
+                gesture = false;
+                if (held) stop(true);
+                break;
+            case kMiniToggle: toggle(); break;
+            case WM_HOTKEY: if (w == kCancel) { gesture = false; stop(true); } break;
+            case WM_TIMER: if (w == kTimer) tick(); break;
+            case WM_COMMAND:
+                if (LOWORD(w) == ID_QUIT) EndDialog(win, 0);
+                if (LOWORD(w) == ID_SAMPLE) command(L"sample");
+                if (LOWORD(w) == IDCANCEL && state == State::Recording) stop(true);
+                break;
+            case WM_CLOSE: hide(); break;
             case kTray:
                 if (l == WM_LBUTTONUP) {
                     ShowWindow(win, SW_RESTORE);
                     SetForegroundWindow(win);
-                } else if (l == WM_RBUTTONUP) {
-                    HMENU menu = CreatePopupMenu();
-                    AppendMenuW(menu, MF_STRING, ID_TRAY, L"打开 Typevoice");
-                    AppendMenuW(menu, MF_STRING, ID_QUIT, L"退出");
-                    POINT p{};
-                    GetCursorPos(&p);
-                    SetForegroundWindow(win);
-                    int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, win, nullptr);
-                    DestroyMenu(menu);
-                    if (choice == ID_TRAY) ShowWindow(win, SW_RESTORE);
-                    if (choice == ID_QUIT) EndDialog(win, 0);
-                }
+                } else if (l == WM_RBUTTONUP) tray_menu();
                 break;
             case WM_DESTROY:
                 KillTimer(win, kTimer);
-                UnregisterHotKey(win, kTrigger);
+                alt.unbind();
                 UnregisterHotKey(win, kCancel);
                 if (trayAdded) Shell_NotifyIconW(NIM_DELETE, &tray);
+                web.close();
                 break;
             default: return FALSE;
         }
@@ -458,6 +585,8 @@ public:
         }
         int rc = static_cast<int>(DialogBoxParamW(instance, MAKEINTRESOURCEW(ID_MAIN), nullptr, dialog_proc,
                                                   reinterpret_cast<LPARAM>(this)));
+        hud.pin(nullptr, 0, false);
+        hud.hide();
         mic.stop();
         if (worker.joinable()) {
             service.interrupt();
@@ -474,8 +603,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 5;
-    Desktop app;
-    int rc = app.run(instance, argc, argv);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 6;
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &input, nullptr);
+    int rc;
+    {
+        Desktop app;
+        rc = app.run(instance, argc, argv);
+    }
+    if (token) Gdiplus::GdiplusShutdown(token);
+    CoUninitialize();
     LocalFree(argv);
     return rc;
 }

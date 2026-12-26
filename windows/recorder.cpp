@@ -1,7 +1,7 @@
 #include "recorder.h"
-#include "../app/typevoice_core.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace typevoice {
@@ -27,12 +27,9 @@ bool Recorder::start(UINT device, std::wstring& error) {
         return false;
     }
 
-    // One bounded buffer (5.76 MB) avoids gaps when the UI thread is busy.
-    samples_.resize(kSampleRate * kMaxRecordSec);
-    header_ = {};
-    header_.lpData = reinterpret_cast<LPSTR>(samples_.data());
-    header_.dwBufferLength = static_cast<DWORD>(samples_.size() * sizeof(int16_t));
-    ready_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    samples_.reserve(kSampleRate * kMaxRecordSec);
+    head_ = 0;
+    ready_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!ready_) {
         error = L"无法创建录音事件";
         return false;
@@ -49,14 +46,27 @@ bool Recorder::start(UINT device, std::wstring& error) {
     // Leave WAVE_FORMAT_DIRECT off so Windows may convert the device format.
     MMRESULT rc = waveInOpen(&input_, device, &format,
                              reinterpret_cast<DWORD_PTR>(ready_), 0, CALLBACK_EVENT);
-    if (rc == MMSYSERR_NOERROR) {
-        ResetEvent(ready_);
-        rc = waveInPrepareHeader(input_, &header_, sizeof(header_));
+    for (auto& frame : frames_) {
+        if (rc != MMSYSERR_NOERROR) break;
+        auto& h = frame.header;
+        h.lpData = reinterpret_cast<LPSTR>(frame.pcm);
+        h.dwBufferLength = sizeof(frame.pcm);
+        rc = waveInPrepareHeader(input_, &h, sizeof(h));
+        if (rc == MMSYSERR_NOERROR) rc = waveInAddBuffer(input_, &h, sizeof(h));
     }
-    if (rc == MMSYSERR_NOERROR) rc = waveInAddBuffer(input_, &header_, sizeof(header_));
     if (rc == MMSYSERR_NOERROR) rc = waveInStart(input_);
-    if (rc == MMSYSERR_NOERROR) return true;
-
+    if (rc == MMSYSERR_NOERROR) {
+        try {
+            worker_ = std::thread([this] {
+                while (!finished_ && WaitForSingleObject(ready_, INFINITE) == WAIT_OBJECT_0) {
+                    if (!finished_) drain(true);
+                }
+            });
+            return true;
+        } catch (const std::system_error&) {
+            rc = MMSYSERR_NOMEM;
+        }
+    }
     stop();
     wchar_t message[MAXERRORLENGTH]{};
     waveInGetErrorTextW(rc, message, MAXERRORLENGTH);
@@ -65,19 +75,49 @@ bool Recorder::start(UINT device, std::wstring& error) {
     return false;
 }
 
-bool Recorder::full() const {
-    return input_ && WaitForSingleObject(ready_, 0) == WAIT_OBJECT_0 &&
-           (header_.dwFlags & WHDR_DONE);
+// A WinMM event can represent multiple completed buffers. Only read frames
+// marked WHDR_DONE, in submission order, before returning them to the driver.
+void Recorder::drain(bool requeue) {
+    constexpr size_t limit = kSampleRate * kMaxRecordSec;
+    for (size_t i = 0; i < frames_.size(); ++i) {
+        auto& frame = frames_[head_];
+        auto& h = frame.header;
+        if (!(h.dwFlags & WHDR_DONE)) break;
+        head_ = (head_ + 1) % frames_.size();
+        size_t n = (std::min)(h.dwBytesRecorded / sizeof(int16_t), limit - samples_.size());
+        samples_.insert(samples_.end(), frame.pcm, frame.pcm + n);
+        if (requeue && n) {
+            double energy = 0;
+            for (size_t j = 0; j < n; ++j) {
+                double sample = frame.pcm[j] / 32768.0;
+                energy += sample * sample;
+            }
+            rms_ = static_cast<float>(std::sqrt(energy / n));
+        }
+        h.dwBytesRecorded = 0;
+        if (samples_.size() == limit ||
+            (requeue && waveInAddBuffer(input_, &h, sizeof(h)) != MMSYSERR_NOERROR)) {
+            finished_ = true;
+            break;
+        }
+    }
 }
 
 std::vector<int16_t> Recorder::stop() {
+    if (worker_.joinable()) {
+        finished_ = true;
+        SetEvent(ready_);
+        worker_.join();
+    }
     if (input_) {
-        // Stop returns the partially filled buffer. Reset releases any remaining
-        // queued headers before touching their data or releasing the event.
+        // Stop returns the last partial frame. Reset returns queued empty ones.
         waveInStop(input_);
         waveInReset(input_);
-        if (header_.dwFlags & WHDR_PREPARED) {
-            waveInUnprepareHeader(input_, &header_, sizeof(header_));
+        drain(false);
+        for (auto& frame : frames_) {
+            auto& h = frame.header;
+            if (h.dwFlags & WHDR_PREPARED) waveInUnprepareHeader(input_, &h, sizeof(h));
+            h = {};
         }
         waveInClose(input_);
         input_ = nullptr;
@@ -86,8 +126,8 @@ std::vector<int16_t> Recorder::stop() {
         CloseHandle(ready_);
         ready_ = nullptr;
     }
-    samples_.resize((std::min)(samples_.size(), header_.dwBytesRecorded / sizeof(int16_t)));
-    header_ = {};
+    finished_ = false;
+    rms_ = 0;
     return std::exchange(samples_, {});
 }
 

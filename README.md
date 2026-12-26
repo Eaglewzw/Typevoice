@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  本地推理 · 无需 Python 运行环境 · Windows 默认 F9 · Linux 默认 Right Alt
+  本地推理 · 无需 Python 运行环境 · Windows 支持 Vulkan GPU 加速 · 默认右 Alt
 </p>
 
 <p align="center">

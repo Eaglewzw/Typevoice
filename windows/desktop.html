@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<title>Typevoice</title>
+<style>
+:root{--muted:#767b86;--ink:#191d24;--line:#e9eaee;--blue:#2563eb;--panel:#f7f8fa}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);display:flex;height:100vh;user-select:none}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;padding:8px 12px;transition:.15s}
+button:hover:not(:disabled){background:#eff1f5}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled,select:disabled{opacity:.46;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+svg{width:18px;height:18px;flex-shrink:0;display:block}
+aside{width:204px;padding:26px 14px 18px;background:#f7f8fa;border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;overflow:auto}
+.brand{display:flex;align-items:center;gap:9px;font-size:21px;font-weight:650;letter-spacing:-.65px;margin:0 9px 30px}
+.brand svg{color:var(--blue);width:27px;height:27px}
+.badge{font:600 10px/1.6 "Segoe UI";letter-spacing:.25px;color:#707783;border-radius:5px;padding:0 5px;background:#e8ebf0}
+nav{display:flex;flex-direction:column;gap:5px}
+nav button,.side{width:100%;height:41px;justify-content:flex-start;gap:13px;padding-left:15px;color:#555e6b}
+nav button.current,.side.current{background:#e7efff;color:#215ad0;font-weight:600}
+.spacer{flex:1;min-height:36px}
+.system{border-top:1px solid #e4e6eb;margin:12px 6px 0;padding:18px 4px 0}
+.system b{font-weight:600;font-size:13px;display:flex;align-items:center;gap:8px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a3a8b2}
+[data-state="1"] .dot{background:#16b77b;box-shadow:0 0 0 3px #ddf5ec}
+[data-state="2"] .dot,[data-state="4"] .dot{background:#ed5361}
+[data-state="3"] .dot{background:var(--blue)}
+#engine{display:block;margin:7px 0 18px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.primary{background:var(--ink);color:white;font-weight:500}
+.primary:hover:not(:disabled){background:#303744}
+#record{width:100%;padding:10px 4px;border-radius:10px}
+[data-state="2"] #record{background:#dc4348}
+main{flex:1;min-width:0;overflow:auto;padding:34px clamp(24px,4vw,56px);scrollbar-width:thin}
+section{display:none;max-width:1024px;margin:auto}
+section.active{display:block}
+h1,h2,p{margin:0}
+h1{font-size:25px;line-height:1.5;letter-spacing:-.5px;font-weight:650}
+h2{font-size:16px;font-weight:600}
+header,.row,.heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header{margin-bottom:24px}
+.hint,small{font-size:12.5px;color:var(--muted);display:block;margin-top:5px}
+.actions{display:flex;gap:8px;align-items:center}
+.outline{background:white;box-shadow:0 1px 2px #17243d08;border:1px solid #e0e3e9;font-size:13px;padding:7px 11px}
+.link{font-size:13px;color:var(--blue);padding:5px 7px}
+.dashboard{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(195px,1fr);gap:16px}
+.panel{border:1px solid #e5e7eb;border-radius:16px;background:#fff;overflow:hidden}
+.guide{display:flex;flex-direction:column}
+.shortcut{padding:23px 22px 20px;background:linear-gradient(114deg,#f4f8ff,#eaf2ff);position:relative;overflow:hidden}
+.shortcut .row{position:relative}
+.shortcut b{font-size:17px;font-weight:600}
+.shortcut p{font-size:13px;color:#50617b;margin-top:6px}
+kbd{font:600 12px/1.3 "Segoe UI";color:#444c57;background:white;border:1px solid #dce0e5;border-radius:7px;box-shadow:0 2px 0 #ebedf0;padding:5px 9px;white-space:nowrap}
+#keycap{color:#235ed8;font-size:16px;box-shadow:0 3px 0 #d0dffc,0 6px 14px #2869eb10;border-color:#ccdafa;padding:10px 16px;border-radius:10px}
+.wave{display:flex;align-items:center;gap:5px;height:33px;color:#6697f6;margin:0 0 12px}
+.wave i{background:currentColor;border-radius:4px;width:3px;min-height:3px}
+.wave i:nth-child(-n+10){color:#2a6def}
+.wave i:nth-child(n+18){color:#aecaff}
+.guide>.row{margin:0 21px;padding:15px 0;font-weight:500;flex:1}
+.guide>.row+.row,.stats>.row+.row,.setting+.setting,.entry+.entry{border-top:1px solid var(--line)}
+.label{display:flex;align-items:center;gap:11px}
+.label svg{color:#6e7786}
+.toggle{background:#d7dbe1;width:35px;height:21px;border-radius:20px;flex:none;padding:0;display:block;position:relative}
+.toggle:before{content:"";display:block;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;position:absolute;top:3px;left:3px;transition:.18s}
+.toggle[aria-checked=true]{background:var(--blue)}
+.toggle[aria-checked=true]:before{transform:translateX(14px)}
+.toggle:hover:not(:disabled){background:#bec5d1}
+.toggle[aria-checked=true]:hover:not(:disabled){background:#154fce}
+.right{display:flex;flex-direction:column;gap:14px}
+.stats{padding:6px 18px;display:flex;flex-direction:column;flex:1}
+.stats>.row{font-size:13px;color:#676e7b;flex:1;padding:9px 0}
+.stats strong{font:600 18px/1.5 "Segoe UI";font-variant-numeric:tabular-nums;color:var(--ink)}
+.stats em{font-size:12px;font-style:normal;font-weight:400;margin-left:4px;color:var(--muted)}
+.source{padding:13px 17px 16px}
+.source button{padding:3px;color:var(--blue)}
+#micName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;color:var(--muted);font-size:12px;margin-top:7px}
+.heading{margin:28px 0 11px}
+.heading .link{color:#626a76;font-weight:400}
+.heading svg,.outline svg,.link svg{width:15px;height:15px}
+.entry{margin:0 17px;display:flex;gap:13px;padding:15px 0;align-items:flex-start}
+.entry>div{min-width:0;flex:1}
+.entry p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;line-height:1.7}
+.entry time{font-size:12px;color:var(--muted);display:block;margin-bottom:4px;font-variant-numeric:tabular-nums}
+.entry button{color:var(--muted);padding:7px}
+.entry button svg{width:16px;height:16px}
+.empty{padding:34px 12px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;color:var(--muted);font-size:13px}
+.empty svg{width:24px;height:24px;color:#9fa9b9}
+.empty .link svg{width:15px;height:15px;color:var(--blue)}
+.setting{padding:17px 0}
+.prefs{padding:0 20px;margin-bottom:24px}
+.prefs b{font-weight:500}
+input,select{border:1px solid #dfe3e9;padding:8px 11px;border-radius:8px;font-size:13px;min-width:0;background:white}
+select{max-width:245px}
+#query{width:220px}
+#words input{flex:1}
+#words{padding:15px 0}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#222833;color:white;padding:11px 19px;border-radius:11px;box-shadow:0 6px 16px #0001;max-width:80%;z-index:4}
+#warning{background:#fff6df;color:#885811;padding:14px;border-radius:12px;margin:0 auto 18px;max-width:1024px}
+[hidden]{display:none!important}
+@media(max-width:920px){
+aside{width:177px;padding:22px 10px}.brand{font-size:19px;gap:6px}
+main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
+#keycap{font-size:14px;padding:9px 11px}.guide>.row{margin:0 17px}
+}
+@media(max-width:740px){.dashboard{grid-template-columns:1fr}.row,header{flex-wrap:wrap}.brand .badge{display:none}aside{width:147px}nav button,.side{gap:8px;padding-left:7px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><span data-i="logo"></span>Typevoice <span class="badge">Local</span></div>
+  <nav>
+    <button data-page="home" class="current"><span data-i="home"></span>首页</button>
+    <button data-page="past"><span data-i="clock"></span>历史记录</button>
+    <button data-page="dict"><span data-i="book"></span>词典</button>
+  </nav>
+  <div class="spacer"></div>
+  <button class="side" data-page="settings"><span data-i="settings"></span>偏好设置</button>
+  <div class="system">
+    <b><i class="dot"></i><span id="stateText">正在连接…</span></b>
+    <span id="engine">Qwen3-ASR</span>
+    <button class="primary" id="record" data-action="toggle" disabled><span data-i="mic"></span>开始录音</button>
+  </div>
+</aside>
+<main>
+<div id="warning" hidden></div>
+<section id="home" class="active">
+  <header><h1>语音输入</h1>
+    <div class="actions">
+      <button class="link" data-action="sample"><span data-i="play"></span>测试中文样例</button>
+      <button class="outline" data-action="file"><span data-i="upload"></span>导入音频</button>
+    </div>
+  </header>
+  <div class="dashboard">
+    <div class="panel guide">
+      <div class="shortcut">
+        <div class="wave" aria-hidden="true"></div>
+        <div class="row">
+          <div><b id="trigger">按住说话</b><p id="tip">在任意输入框中直接听写</p></div>
+          <button data-page="settings" title="更改快捷键" style="padding:0"><kbd id="keycap">Right Alt</kbd></button>
+        </div>
+      </div>
+      <div class="row"><span class="label"><span data-i="cancel"></span>取消录音</span><kbd>Esc</kbd></div>
+      <div class="row"><span class="label"><span data-i="cursor"></span>自动输入到光标处</span><button role="switch" aria-label="自动输入" class="toggle" data-setting="insert"></button></div>
+    </div>
+    <div class="right">
+      <div class="panel stats">
+        <div class="row">累计字数<strong><span id="chars">0</span><em>字</em></strong></div>
+        <div class="row">听写次数<strong><span id="sessions">0</span><em>次</em></strong></div>
+        <div class="row">平均延迟<strong><span id="latency">—</span><em>ms</em></strong></div>
+      </div>
+      <div class="panel source">
+        <div class="row"><span class="label"><span data-i="mic"></span>麦克风</span><button data-page="settings" class="link">更改</button></div>
+        <span id="micName">系统默认麦克风</span>
+      </div>
+    </div>
+  </div>
+  <div class="heading"><h2>最近记录</h2><button class="link" data-page="past">查看全部<span data-i="arrow"></span></button></div>
+  <div class="panel" id="recent"></div>
+</section>
+<section id="past">
+  <header><h1>历史记录</h1><input id="query" placeholder="搜索转写内容" type="search"></header>
+  <div class="panel" id="list"></div>
+  <div class="heading"><small>显示最近 500 条，完整历史保存在本机。</small><button class="link" data-action="folder">打开数据目录</button></div>
+</section>
+<section id="dict">
+  <header><div><h1>个人词典</h1><p class="hint">添加专有名词，或将容易识别错的说法自动替换为正确写法。</p></div></header>
+  <form id="words" class="row"><input placeholder="正确写法，如 Typevoice" required maxlength="80" id="word"><input placeholder="常见误识别（可选）" maxlength="80" id="alias"><button class="primary">添加</button></form>
+  <div class="panel" id="dictionary"></div>
+</section>
+<section id="settings">
+  <header><h1>偏好设置</h1><button class="outline" data-action="tray">收到托盘</button></header>
+  <div class="panel prefs">
+    <div class="row setting"><b>录音设备</b><div class="actions"><select data-setting="device" aria-label="录音设备"></select><button class="outline" data-action="refresh" title="刷新设备"><span data-i="refresh"></span></button></div></div>
+    <div class="row setting"><b>识别语言</b><select data-setting="language" aria-label="识别语言"><option>自动识别</option><option>中文</option><option>English</option><option>粤语</option><option>日本語</option><option>한국어</option></select></div>
+    <div class="row setting"><b>全局快捷键<small>单独使用 Alt，组合键保持原有功能。</small></b><select data-setting="key" aria-label="全局快捷键"><option>右 Alt</option><option>左 Alt</option><option>左右 Alt 均可</option></select></div>
+    <div class="row setting"><b>触发方式</b><select data-setting="hold" aria-label="触发方式"><option>按一下切换</option><option>按住说话</option></select></div>
+    <div class="row setting"><b>常驻悬浮窗<small>点击开始或结束录音，拖动可调整位置。</small></b><button role="switch" aria-label="常驻悬浮窗" class="toggle" data-setting="mini"></button></div>
+    <div class="row setting"><b>录音提示音</b><button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button></div>
+  </div>
+  <div class="panel prefs">
+    <div class="row setting"><b>GPU 加速<small id="gpuLabel"></small></b><button class="toggle" role="switch" aria-label="GPU 加速" data-setting="gpu"></button></div>
+    <div class="row setting"><b>本地识别服务<small>切换加速模式后会自动重启。</small></b><button class="outline" data-action="restart">重启服务</button></div>
+    <div class="row setting"><b>本机数据<small>保存转写文字和设置，录音不会写入磁盘。</small></b><button class="outline" data-action="folder">打开目录</button></div>
+  </div>
+  <div class="row"><span class="hint">Typevoice · Windows x64</span><button data-action="quit" class="outline">退出应用</button></div>
+</section>
+</main>
+<div id="toast" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const send = cmd => chrome.webview.postMessage(cmd);
+const paths = {
+ logo:"M2 10v4m4-8v12m4-16v20m4-14v8m4-11v14m4-10v6",
+ home:"M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z",
+ clock:"M3 12a9 9 0 1 0 9-9 9 9 0 0 0-8.5 6M3 4v5h5m4-2v5l3 2",
+ book:"M5 3h15v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h15M8 3v14m4-9h4",
+ settings:"M10 2h4l.6 2.5 2.5 1.4 2.4-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.4-.7-2.5 1.4L14 22h-4l-.6-2.5-2.5-1.4-2.4.7-2-3.5 1.8-1.9v-2.8L2.5 8.7l2-3.5 2.4.7 2.5-1.4zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+ mic:"M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0zM5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6",
+ play:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM10 8l6 4-6 4z",
+ stop:"M5 5h14v14H5z", arrow:"m9 5 7 7-7 7",
+ upload:"M4 15v5h16v-5m-8 0V3m-5 5 5-5 5 5",
+ cancel:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9 9l6 6m0-6-6 6",
+ cursor:"M9 4a4 4 0 0 1 3 2 4 4 0 0 1 3-2m-3 2v12m-3 2a4 4 0 0 0 3-2 4 4 0 0 0 3 2M8 7H3v10h5m8 0h5V7h-5",
+ copy:"M9 9h12v12H9zM5 15H3V3h12v2",
+ refresh:"M20 10a8 8 0 1 0-1 7m1-13v6h-6",
+ trash:"M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7",
+ wave:"M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6"
+};
+function icon(name) {
+ const el=document.createElementNS("http://www.w3.org/2000/svg","svg");
+ for(const [k,v] of Object.entries({viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":name==="logo"?2.8:1.75,"stroke-linecap":"round","stroke-linejoin":"round"})) el.setAttribute(k,v);
+ const p=document.createElementNS(el.namespaceURI,"path");
+ p.setAttribute("d",paths[name]);el.append(p);return el;
+}
+document.querySelectorAll("[data-i]").forEach(el=>el.replaceWith(icon(el.dataset.i)));
+for(const height of [7,13,21,12,27,33,21,14,23,10,16,24,14,9,16,24,18,8,14,9,5,8,4]){
+ const line=document.createElement("i");line.style.height=height+"px";document.querySelector(".wave").append(line);
+}
+let config={}, historyRows=[], entries=[], timeout;
+function toast(message){
+ $("toast").textContent=message;$("toast").hidden=false;
+ clearTimeout(timeout);timeout=setTimeout(()=>$("toast").hidden=true,3000);
+}
+function page(name) {
+ document.querySelectorAll("section").forEach(s=>s.classList.toggle("active",s.id===name));
+ document.querySelectorAll("aside button").forEach(b=>b.classList.toggle("current",b.dataset.page===name));
+ document.querySelector("main").scrollTop=0;
+ if(name==="past") $("query").focus();
+}
+document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>page(b.dataset.page));
+document.querySelectorAll("[data-action]").forEach(b=>b.onclick=()=>send(b.dataset.action));
+document.querySelectorAll("[data-setting]").forEach(el=>{
+ const name=el.dataset.setting;
+ if(el.tagName==="SELECT") el.onchange=()=>send(name+":"+el.selectedIndex);
+ else el.onclick=()=>send(name+":"+(config[name]?0:1));
+});
+function node(tag,text="",cls=""){
+ const item=document.createElement(tag);item.textContent=text;item.className=cls;return item;
+}
+function empty(box,text,sample=false){
+ const content=node("div","","empty");
+ content.append(icon("wave"),node("span",text));
+ if(sample){
+   const button=node("button","试试中文样例","link");
+   button.prepend(icon("play"));button.onclick=()=>send("sample");button.disabled=config.state!==1;content.append(button);
+ }
+ box.append(content);
+}
+function renderHistory(recent) {
+ const box=recent?$("recent"):$("list");
+ box.replaceChildren();
+ const query=recent?"":$("query").value.toLowerCase().trim();
+ historyRows.forEach(([date,time,ms,text],i)=>{
+   if((recent && i>=3) || !text.toLowerCase().includes(query))return;
+   const row=node("div","","entry"),body=node("div"),btn=node("button");
+   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"),node("p",text));
+   btn.title="复制文字";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+i);
+   row.append(body,btn);box.append(row);
+ });
+ if(!box.children.length)empty(box,query?"未找到匹配的文字":"听写后，识别结果会显示在这里。",!query);
+}
+$("query").oninput=()=>renderHistory(false);
+function renderWords(){
+ const box=$("dictionary");box.replaceChildren();
+ entries.forEach((word,i)=>{
+   const row=node("div","","entry"),text=node("div"),btn=node("button");
+   text.append(node("p",word.replace(/\s*(?:=>|->)\s*/," → ")));
+   btn.title="移除词条";btn.append(icon("trash"));btn.disabled=config.state!==1;
+   btn.onclick=()=>send("words:"+entries.filter((_,j)=>i!==j).join("\n"));
+   row.append(text,btn);box.append(row);
+ });
+ if(!entries.length)empty(box,"还没有保存词条");
+}
+$("words").onsubmit=event=>{
+ event.preventDefault();
+ const word=$("word").value.trim(),alias=$("alias").value.trim();
+ if(!word || /[,，、\n]|=>|->|→/.test(alias+word))return toast("请输入单个词条，避免使用逗号和箭头。");
+ const rule=alias?alias+" => "+word:word;
+ if(entries.includes(rule))return toast("已存在相同词条");
+ if(entries.join("\n").length+rule.length>64000)return toast("词典过长，请先移除部分词条。");
+ send("words:"+[rule,...entries].join("\n"));$("words").reset();
+};
+function update(data){
+ config=data;
+ const state=data.state, busy=state!==1 && state!==4;
+ const gpu=data.backend && data.backend!=="CPU";
+ const backend=gpu?"GPU · "+data.backend.replace(/[0-9]+$/,""):"CPU";
+ document.body.dataset.state=state;
+ $("engine").textContent="Qwen3-ASR"+(data.backend?" · "+backend:"");
+ $("engine").title=data.deviceName;
+ $("gpuLabel").textContent=data.backend?backend+(gpu?" · "+data.deviceName:data.gpu?" · 加速后端不可用，已切换到 CPU":""):data.status;
+ $("stateText").textContent=state===4?"服务未连接":data.status||"本地引擎就绪";
+ const warning=state===4?data.status:!data.registered?"Alt 快捷键注册失败，请在偏好设置中重新选择。":"";
+ $("warning").hidden=!warning;$("warning").textContent=warning;
+ $("record").replaceChildren(icon(state===2?"stop":"mic"),state===2?"停止并识别":"开始录音");
+ $("record").disabled=state!==1&&state!==2;
+ $("trigger").textContent=data.hold?"按住说话":"轻按开始听写";
+ $("tip").textContent=data.hold?"按住快捷键说话，松开后识别":"再按一次快捷键结束录音";
+ $("keycap").textContent=["Right Alt","Left Alt","Alt"][data.key];
+ $("micName").textContent=data.devices[data.device];$("micName").title=$("micName").textContent;
+ const devices=document.querySelector('[data-setting="device"]');
+ devices.replaceChildren(...data.devices.map(name=>node("option",name)));
+ document.querySelectorAll("[data-setting]").forEach(el=>{
+   const v=data[el.dataset.setting];
+   if(el.tagName==="SELECT")el.selectedIndex=v;
+   else el.setAttribute("aria-checked",v?"true":"false");
+   el.disabled=busy;
+ });
+ document.querySelectorAll('[data-action="sample"],[data-action="file"],#words button,.empty button').forEach(b=>b.disabled=state!==1);
+ document.querySelectorAll('[data-action="refresh"],[data-action="restart"]').forEach(b=>b.disabled=busy);
+ entries=data.keywords.split(/[,\n，、]/).map(s=>s.trim()).filter(Boolean);renderWords();
+}
+chrome.webview.addEventListener("message",({data})=>{
+ if(data.toast)return toast(data.toast);
+ if(data.unsaved){page("home");$("recent").replaceChildren(node("p",data.unsaved,"entry"));return}
+ if(data.history){
+   historyRows=data.history;
+   for(const name of ["sessions","chars","latency"]) $(name).textContent=data[name]?data[name].toLocaleString():name==="latency"?"—":"0";
+   renderHistory(true);renderHistory(false);
+ } else update(data);
+});
+send("ready");
+</script>
+</body>
+</html>

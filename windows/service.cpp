@@ -64,12 +64,16 @@ bool Service::ready(DWORD sender, int port) {
     return true;
 }
 
-std::wstring Service::launch(HWND window) {
+std::wstring Service::launch(HWND window, bool use_gpu) {
     stop();
     auto model = find_model();
     std::error_code ec;
     if (!fs::is_regular_file(model, ec)) return L"找不到模型，请检查数据目录下的 models 文件夹或 QWEN3_ASR_MODEL。";
-    auto exe = program_dir() / L"typevoice-server.exe";
+    auto exe = program_dir() / L"typevoice-server-vulkan.exe";
+    wchar_t system[MAX_PATH]{};
+    gpu_process_ = use_gpu && fs::is_regular_file(exe, ec) && GetSystemDirectoryW(system, MAX_PATH)
+                && fs::is_regular_file(fs::path(system) / L"vulkan-1.dll", ec);
+    if (!gpu_process_) exe = program_dir() / L"typevoice-server.exe";
     // A relative file name also works when the user's profile path contains non-ASCII characters.
     std::wstring cmd = L"\"" + exe.wstring() + L"\" --model \"" + model.filename().wstring()
                      + L"\" --notify-window " + std::to_wstring(reinterpret_cast<UINT_PTR>(window));
@@ -105,21 +109,18 @@ struct InternetHandle {
     ~InternetHandle() { if (value) WinHttpCloseHandle(value); }
 };
 
-bool post(int port, const std::vector<int16_t>& pcm, const std::string& lang, std::string& body) {
+bool request(int port, const wchar_t* path, const void* data, DWORD size, bool audio, std::string& body) {
     InternetHandle session{WinHttpOpen(L"Typevoice", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
     if (!session.value) return false;
-    WinHttpSetTimeouts(session.value, 2000, 2000, 10000, 300000);
+    WinHttpSetTimeouts(session.value, 1000, 1000, 3000, audio ? 300000 : 2000);
     InternetHandle conn{WinHttpConnect(session.value, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0)};
     if (!conn.value) return false;
-    std::wstring url = L"/transcribe?sample_rate=16000";
-    if (!lang.empty()) url += L"&language=" + wide(lang);
-    InternetHandle req{WinHttpOpenRequest(conn.value, L"POST", url.c_str(), nullptr, nullptr, nullptr, 0)};
+    InternetHandle req{WinHttpOpenRequest(conn.value, size ? L"POST" : L"GET", path, nullptr, nullptr, nullptr, 0)};
     if (!req.value) return false;
     DWORD disable = WINHTTP_DISABLE_REDIRECTS;
     if (!WinHttpSetOption(req.value, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable))) return false;
-    DWORD size = static_cast<DWORD>(pcm.size() * sizeof(int16_t));
-    if (!WinHttpSendRequest(req.value, L"Content-Type: application/octet-stream", DWORD(-1),
-                            const_cast<int16_t*>(pcm.data()), size, size, 0) ||
+    auto header = audio ? L"Content-Type: application/octet-stream" : L"Content-Type: application/json";
+    if (!WinHttpSendRequest(req.value, header, DWORD(-1), const_cast<void*>(data), size, size, 0) ||
         !WinHttpReceiveResponse(req.value, nullptr)) return false;
     DWORD status = 0, len = sizeof(status);
     if (!WinHttpQueryHeaders(req.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -134,11 +135,21 @@ bool post(int port, const std::vector<int16_t>& pcm, const std::string& lang, st
 }
 }  // namespace
 
+std::string Service::metadata(const wchar_t* path, const std::string& payload) const {
+    std::string body;
+    if (!running() || !port_ || !request(port_, path, payload.data(), static_cast<DWORD>(payload.size()), false, body))
+        return {};
+    return body;
+}
+
 Transcript Service::transcribe(const std::vector<int16_t>& pcm, const std::string& language) const {
     Transcript r;
     auto begin = std::chrono::steady_clock::now();
     std::string body;
-    if (!running() || !port_ || !post(port_, pcm, language, body)) {
+    std::wstring url = L"/transcribe?sample_rate=16000";
+    if (!language.empty()) url += L"&language=" + wide(language);
+    if (!running() || !port_ || !request(port_, url.c_str(), pcm.data(),
+            static_cast<DWORD>(pcm.size() * sizeof(int16_t)), true, body)) {
         r.error = L"本地识别失败，请重试或重新启动服务。";
         return r;
     }
