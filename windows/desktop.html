@@ -138,7 +138,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
       <div class="shortcut">
         <div class="wave" aria-hidden="true"></div>
         <div class="row">
-          <div><b id="trigger">按住说话</b><p id="tip">在任意输入框中直接听写</p></div>
+          <div><b id="trigger">轻按开始听写</b><p id="tip">再按一次结束录音</p></div>
           <button data-page="settings" title="更改快捷键" style="padding:0"><kbd id="keycap">Right Alt</kbd></button>
         </div>
       </div>
@@ -176,8 +176,8 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
     <div class="row setting"><b>录音设备</b><div class="actions"><select data-setting="device" aria-label="录音设备"></select><button class="outline" data-action="refresh" title="刷新设备"><span data-i="refresh"></span></button></div></div>
     <div class="row setting"><b>识别语言</b><select data-setting="language" aria-label="识别语言"><option>自动识别</option><option>中文</option><option>English</option><option>粤语</option><option>日本語</option><option>한국어</option></select></div>
     <div class="row setting"><b>全局快捷键<small>单独使用 Alt，组合键保持原有功能。</small></b><select data-setting="key" aria-label="全局快捷键"><option>右 Alt</option><option>左 Alt</option><option>左右 Alt 均可</option></select></div>
-    <div class="row setting"><b>触发方式</b><select data-setting="hold" aria-label="触发方式"><option>按一下切换</option><option>按住说话</option></select></div>
-    <div class="row setting"><b>常驻悬浮窗<small>点击开始或结束录音，拖动可调整位置。</small></b><button role="switch" aria-label="常驻悬浮窗" class="toggle" data-setting="mini"></button></div>
+    <div class="row setting"><b>触发方式<small>按一下开始，再按一下结束。按 Esc 可取消。</small></b><select data-setting="hold" aria-label="触发方式"><option>按一下开始，再按一下结束</option><option>按住说话</option></select></div>
+    <div class="row setting"><b>常驻悬浮窗<small>关闭时只在录音期间显示，结束后立即隐藏。</small></b><button role="switch" aria-label="常驻悬浮窗" class="toggle" data-setting="mini"></button></div>
     <div class="row setting"><b>录音提示音</b><button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button></div>
   </div>
   <div class="panel prefs">

@@ -140,7 +140,7 @@ void Hud::pin(HWND owner, UINT toggleMessage, bool enabled) {
     toggle_ = toggleMessage;
     pinned_ = enabled;
     if (enabled && !visible_) show(Mode::Idle);
-    else if (!enabled && mode_ == Mode::Idle) hide();
+    else if (!enabled && mode_ != Mode::Recording) hide();
     else if (window_) update_input();
 }
 
@@ -204,6 +204,9 @@ LRESULT CALLBACK Hud::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void Hud::show(Mode mode, const std::wstring& message) {
+    // In the default mode the overlay is strictly a live microphone indicator.
+    // File import, startup, cancellation and transcription must not bring it back.
+    if (!pinned_ && mode != Mode::Recording) return hide();
     if (!visible_) {
         MONITORINFO info{};
         info.cbSize = sizeof(info);

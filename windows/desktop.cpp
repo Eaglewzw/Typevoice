@@ -111,7 +111,7 @@ bool copy_text(HWND owner, const std::wstring& text) {
 
 struct Preferences {
     int device = 0, language = 0, key = 0;
-    bool hold = false, insert = true, sound = true, mini = true, gpu = true;
+    bool hold = false, insert = true, sound = true, mini = false, gpu = true;
 
     void persist(bool reading) {
         auto file = data_directory() / L"settings.ini";
@@ -286,7 +286,7 @@ class Desktop {
         if (samples.size() < kMinRecordMs * kSampleRate / 1000) {
             change(State::Ready);
             if (batch()) EndDialog(win, 2);
-            else hud.show(Hud::Mode::Error, L"录音太短");
+            else notify(L"录音太短");
             return;
         }
         change(State::Processing, L"正在识别…");
@@ -343,6 +343,8 @@ class Desktop {
     void stop(bool cancel) {
         if (state != State::Recording) return;
         held = false;
+        // Stop showing the recording indicator before WinMM drains or ASR starts.
+        hud.hide();
         UnregisterHotKey(win, kCancel);
         auto pcm = mic.stop();
         if (prefs.sound) MessageBeep(MB_OK);
@@ -392,7 +394,7 @@ class Desktop {
 
     void toggle() {
         if (state == State::Loading || state == State::Offline) {
-            if (!batch()) hud.show(Hud::Mode::Error, status);
+            if (!batch()) notify(status);
             return;
         }
         if (state == State::Recording) stop(false);
