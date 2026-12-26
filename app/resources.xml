@@ -1,0 +1,9 @@
+<gresources>
+  <gresource prefix="/typevoice">
+    <file>desktop.html</file>
+    <file>sounds/start.wav</file>
+    <file>sounds/stop.wav</file>
+    <file>samples/asr_zh.wav</file>
+    <file>icon.png</file>
+  </gresource>
+</gresources>

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/../lib/typevoice/model_env.sh"
+exec 9>"$runtime/typevoice-asr-server-$UID.lock"
+flock -n 9 || exit 0
+model="$(find_model "${QWEN3_ASR_MODEL:-}" qwen3-asr-1.7b-q4_1.gguf qwen3-asr-1.7b-f16.gguf qwen3-asr-0.6b-q8_0.gguf)"
+export LD_LIBRARY_PATH="$bindir/../lib/typevoice${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if grep -qx 'polish=false' "$config" 2>/dev/null; then export TYPEVOICE_POLISH_PORT=0; fi
+exec "$bindir/typevoice-server" -m "$model" "$@"

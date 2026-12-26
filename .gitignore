@@ -36,3 +36,7 @@ data/corrections/*.jsonl
 *.swp
 *~
 .DS_Store
+
+# Local native intermediate files
+.build/
+/app/*.d

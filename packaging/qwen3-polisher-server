@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/../lib/typevoice/model_env.sh"
+exec 9>"$runtime/typevoice-polisher-$UID.lock"
+flock -n 9 || exit 0
+if grep -qx 'polish=false' "$config" 2>/dev/null; then exit 0; fi
+model="$(find_model "${TYPEVOICE_POLISH_MODEL:-}" Qwen3-4B-Q8_0.gguf Qwen3-1.7B-Q8_0.gguf)" || exit 0
+case "${model##*/}" in
+    Qwen3-4B-Q8_0.gguf) name=Qwen3-4B ;;
+    Qwen3-1.7B-Q8_0.gguf) name=Qwen3-1.7B ;;
+    *) name=自定义模型 ;;
+esac
+backend=CPU
+device=(--device none --gpu-layers 0)
+if "$use_gpu" && "$bindir/typevoice-polisher" --list-devices 2>/dev/null | grep -q 'CUDA0:'; then
+    backend=CUDA
+    device=(--device CUDA0 --gpu-layers 99)
+    if [[ "$name" == Qwen3-4B ]]; then
+        device+=(--load-mode none --override-tensor '^token_embd[.]weight$=CUDA0')
+    fi
+fi
+info="$(mktemp "$runtime/typevoice-polisher-$UID.XXXXXXXX")"
+printf '%d %s %s\n' "$$" "$name" "$backend" > "$info"
+mv -f "$info" "$runtime/typevoice-polisher-$UID.info"
+exec "$bindir/typevoice-polisher" -m "$model" --host 127.0.0.1 --port "${TYPEVOICE_POLISH_PORT:-8001}" \
+    --alias "${TYPEVOICE_POLISH_ALIAS:-qwen3-4b}" --offline --no-ui --no-slots \
+    --ctx-size 8192 --parallel 1 --reasoning off --reasoning-budget 0 --fit off "${device[@]}" "$@"

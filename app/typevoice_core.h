@@ -30,7 +30,7 @@ struct Config {
     std::string backend = "pulse";  // "pulse" or "alsa"
     std::string device = "";        // empty = default, or e.g. "plughw:2,0"
     std::string server_url = "http://127.0.0.1:8000/transcribe";
-    std::string hotkey = "ralt";    // ralt, rctrl, f9, f8, super_r, caps
+    std::string hotkey = "ralt";    // ralt, lalt, alt, rctrl, f9, f8, super_r, caps
     std::string mode = "toggle";    // toggle (tap start/stop) or ptt (hold)
     std::string language = "";      // empty = auto-detect
     bool polish = true;
@@ -38,6 +38,9 @@ struct Config {
     bool no_paste = false;
     bool start_hidden = false;
     bool sound_cue = true;
+    std::string sound_theme;
+    bool pinned = false;
+    bool gpu = true;
 };
 
 enum class SoundCue {
@@ -46,7 +49,8 @@ enum class SoundCue {
     Cancel,
 };
 
-void play_sound_cue(SoundCue cue);
+void play_sound_cue(SoundCue cue, const std::string& theme = "");
+std::vector<std::string> sound_themes();
 
 struct HistoryEntry {
     std::string id;          // unique id (epoch ms)
@@ -55,6 +59,7 @@ struct HistoryEntry {
     std::string language;
     std::string latency_ms;
     std::string text;
+    std::string polish_status;
     std::string raw_text;    // original unpolished ASR transcript (for fine-tuning dataset)
 };
 
@@ -89,8 +94,8 @@ void load_config_file(Config& cfg);
 void save_config_file(const Config& cfg);
 
 std::vector<HistoryEntry> load_history_file();
-void save_history_file(const std::vector<HistoryEntry>& entries);
-void append_history_file(const HistoryEntry& entry);
+bool save_history_file(const std::vector<HistoryEntry>& entries);
+bool append_history_file(const HistoryEntry& entry);
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path);
 UsageStats compute_stats(const std::vector<HistoryEntry>& entries);
 std::string append_correction_dataset(const std::string& raw_text,
@@ -102,14 +107,15 @@ std::string append_correction_dataset(const std::string& raw_text,
 std::vector<AudioDeviceInfo> list_audio_devices();
 
 // HTTP ASR server communication
-bool check_server_health(const std::string& transcribe_url);
+bool check_server_health(const std::string& transcribe_url, std::string* response = nullptr);
 bool post_pcm_to_server(const Config& cfg,
                         const std::vector<int16_t>& pcm,
                         std::string& out_text,
                         std::string& out_language,
                         std::string& out_latency_ms,
                         const std::string& active_app = "",
-                        std::string* out_raw_text = nullptr);
+                        std::string* out_raw_text = nullptr,
+                        std::string* polish_status = nullptr);
 
 bool repolish_text_on_server(const std::string& transcribe_url,
                              const std::string& input_text,
@@ -117,12 +123,11 @@ bool repolish_text_on_server(const std::string& transcribe_url,
 
 bool fetch_persona(const std::string& transcribe_url, PersonaState& out);
 bool update_persona(const std::string& transcribe_url, const PersonaState& in, PersonaState& out);
-bool trigger_persona_learn(const std::string& transcribe_url, PersonaState& out);
 
 // X11 paste, active app detection & single-instance lock
 std::string get_active_app_name();
 void inject_paste_shortcut();
-int acquire_single_instance_lock();  // returns fd >= 0 on success, -1 if already running (sends SIGUSR1)
+int acquire_single_instance_lock();  // returns fd >= 0 on success, -1 if already running (signals the running instance)
 
 // Real-time audio recorder (PulseAudio / ALSA)
 class AudioRecorder {

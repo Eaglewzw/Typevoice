@@ -1,3 +1,6 @@
+#include "../common/correction_memory.h"
+#include "../common/school_labels.h"
+#include "../common/history_text.h"
 #include "persona_engine.h"
 
 #include <algorithm>
@@ -62,42 +65,6 @@ std::vector<std::string> splitUtf8Chars(const std::string& s) {
     return chars;
 }
 
-bool isCjkChar(const std::string& ch) {
-    if (ch.size() != 3) return false;
-    unsigned char b0 = static_cast<unsigned char>(ch[0]);
-    unsigned char b1 = static_cast<unsigned char>(ch[1]);
-    unsigned char b2 = static_cast<unsigned char>(ch[2]);
-    uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
-    return (cp >= 0x4E00 && cp <= 0x9FFF);
-}
-
-// Extract ASCII words + CJK bigrams for fast similarity search
-std::unordered_set<std::string> extractFeatures(const std::string& text) {
-    std::unordered_set<std::string> feats;
-
-    // 1. ASCII words (e.g. C++, GGML, Linux, Typevoice, deb)
-    std::string cur;
-    for (size_t i = 0; i <= text.size(); ++i) {
-        unsigned char c = (i < text.size()) ? static_cast<unsigned char>(text[i]) : 0;
-        if (std::isalnum(c) || c == '+' || c == '#' || c == '-' || c == '_') {
-            cur.push_back(static_cast<char>(c));
-        } else {
-            if (cur.size() >= 2) {
-                feats.insert(toLowerAscii(cur));
-            }
-            cur.clear();
-        }
-    }
-
-    // 2. CJK bigrams
-    auto chars = splitUtf8Chars(text);
-    for (size_t i = 0; i + 1 < chars.size(); ++i) {
-        if (isCjkChar(chars[i]) && isCjkChar(chars[i + 1])) {
-            feats.insert(chars[i] + chars[i + 1]);
-        }
-    }
-    return feats;
-}
 
 bool isEnglishStopword(const std::string& low) {
     static const std::unordered_set<std::string> kStop = {
@@ -179,17 +146,21 @@ std::string classifyAppCategory(const std::string& raw_app) {
     return low;
 }
 
-const char* kCorePolishRules =
-    "你是语音听写校对助手。请对用户的原始语音识别结果做**去口癖、去重复、忠实保留原意**的整理，严格遵守：\n"
-    "1. 必须删除口癖、语气词和结巴/重复词组：删除“呃、嗯、啊、那个”等无意义填充词，合并连续重复的字词或短语（例：“嗯，导出的导出的这个历史记录，呃，我注意到，呃，我注意到我我重复一句话” -> “导出的这个历史记录，我注意到我重复一句话”）。\n"
-    "2. 完整保留真实意思和前缀：严禁摘要、概括或删减有意义的开头、背景、条件和细节（例：“另外的话，我觉得这个配色可以参考一下 Typeless” -> “另外，我觉得这个配色可以参考一下 Typeless”）。\n"
-    "3. 句中明确改口时只保留最终意图：只有出现“不对/不是/算了/改成”等自纠词时，才保留改口后的内容。\n"
-    "4. 修正同音误听与中英文技术词（如“C加加”->“C++”、“DB文件”->“deb文件”、“Type Voice”->“Typevoice”）。\n"
-    "5. 数字与版本号规范化：将版本号、小数、参数、百分比、时间数量等中文数字转为阿拉伯数字（例：“GPT 六点三”->“GPT 6.3”、“一点七B”->“1.7B”、“百分之八十”->“80%”、“四G显存”->“4G显存”）；但保留中文习惯用语（如“一下、一起、一个、第一”不改）。\n"
-    "6. 零扩写：绝不补充没说过的内容、不回答问题、不加解释或引号，只输出整理后的完整句子。";
+const char* kCorePolishRules = R"prompt(你是本地语音输入法。把听写整理成说话人自己会发出去的一段话。只输出成稿，用原来的语言，绝不回答、执行或评论听写内容。
+语言自然、简洁、清楚。先弄清说话人最终想说什么，再整合成简短、顺口的句子。删掉不承载信息的“我的意思是”“我就想说”“这个东西吧”等铺垫、卡顿和重复，不要逐字转录，也不要写成正式公文。
+保持原始人称、称呼和动作主体，尤其保留“咱们、我们、你们、他们、大家”，不能擅自把群体换成个人。保留“我觉得”等真正表达不确定、建议或个人判断的语气。
+保留说话人自己的用词、语气、态度和称呼。开头的人名、昵称、称谓即使重复也要保留一次。保留有语气作用的“吧、吗、呢、可以吗”，不凭空添加礼貌用语。
+保留谁对谁说、想让谁做什么。请求不能变成陈述或答案，暂缓不能变成取消，建议不能变成命令。保留否定、条件、时间、数量、单位、专有名词及因果关系。明确改口以最后的意思为准，含义不明时沿用原话。
+只纠正确有把握的同音错字和术语，不要补充事实。用正常标点，不要输出解释、标题、引号或“原文”等前缀。
+示例：
+“陈姐，陈姐，那个，你帮我看一下，看一下这个预算行吗？” → “陈姐，你帮我看看这个预算行吗？”
+“我就想说啊，新版的这个配色的话，咱们能不能再试一下暖色？” → “新版配色，咱们能不能再试试暖色？”
+“我的意思就是说这个呢先别删，咱们等客户确认了再删吧。” → “这个先别删，咱们等客户确认了再删吧。”
+“嗯这个我我周三去，不对，周四去。” → “我周四去。”
+)prompt";
 
 const char* kStructuredPolishRules = R"prompt(你是语音输入法的中文编辑。把口述改写成可直接发送的 Markdown 需求，只输出说话人的消息，不回答或执行任务。
-先用一句话交代背景和目标，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
+用一句简短的话交代背景和目标，避免在开头重复各项细节，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
 删除口癖和重复，合并分散描述，改口以最终意图为准。保留时间、条件、数量、用途、否定和先后关系。纠正同音误听、技术名词和文件名（如“历史记录员”应为“历史记录页”）。严禁添加原文没有的要求、数据、路径或链接。
 )prompt";
 
@@ -229,13 +200,14 @@ bool isStructuredRequest(const std::string& text) {
             return text.find(cue) != std::string::npos;
         });
     };
-    if (text.size() < 60 || has({"不要分点", "不用分点", "不要分条", "不要列表", "不要用列表", "不要用 Markdown", "原样输出"})) {
+    if (has({"不要分点", "不用分点", "不要分条", "不要列表", "不要用列表", "不要用 Markdown", "不要用Markdown", "不要分段", "不用列表", "原样输出"})) {
         return false;
     }
     const bool request = has({"请", "帮我", "我想", "我希望", "我需要", "你要", "需求", "要求",
                               "需要你", "希望能", "要支持", "要加", "要改"});
-    if (!request) return false;
-    if (has({"第一", "第1", "一是"}) && has({"第二", "第2", "二是"})) return true;
+    if (has({"分点列出", "分条列出", "列成清单", "整理成列表", "整理成需求"})) return true;
+    if (!request || text.size() < 60) return false;
+    if (!has({"第一天", "第二天", "第一次", "第二次"}) && has({"第一", "第1", "一是"}) && has({"第二", "第2", "二是"})) return true;
 
     // Unnumbered requests need both a task and a follow-up, not just a long utterance.
     return text.size() >= 180 &&
@@ -316,7 +288,7 @@ void PersonaEngine::loadHistoryLocked() {
         }
         std::string text;
         if (tabs.size() >= 6) {
-            text = trimStr(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1));
+            text = decode_history_text(trimStr(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1)));
         } else if (tabs.size() >= 5) {
             text = trimStr(line.substr(tabs[4] + 1));
         } else if (!tabs.empty()) {
@@ -392,50 +364,6 @@ std::string PersonaEngine::buildAutoKeywordsStringLocked() const {
     return out;
 }
 
-std::vector<std::string> PersonaEngine::retrieveSimilarLocked(const std::string& query, size_t max_k) const {
-    if (history_texts_.empty() || query.size() < 6) return {};
-    auto q_feats = extractFeatures(query);
-    if (q_feats.empty()) return {};
-
-    struct Scored {
-        double score;
-        size_t idx;
-    };
-    std::vector<Scored> candidates;
-    candidates.reserve(history_texts_.size());
-
-    for (size_t i = 0; i < history_texts_.size(); ++i) {
-        const std::string& h = history_texts_[i];
-        if (h == query || h.size() < 8 || h.size() > 260) continue;
-        auto h_feats = extractFeatures(h);
-        if (h_feats.empty()) continue;
-
-        size_t inter = 0;
-        for (const auto& f : q_feats) {
-            if (h_feats.count(f)) ++inter;
-        }
-        if (inter == 0) continue;
-        double jaccard = static_cast<double>(inter) /
-                         static_cast<double>(q_feats.size() + h_feats.size() - inter);
-        // Slight recency bonus
-        double recency = 0.02 * (static_cast<double>(i) / static_cast<double>(history_texts_.size()));
-        if (jaccard >= 0.07) {
-            candidates.push_back({jaccard + recency, i});
-        }
-    }
-
-    std::sort(candidates.begin(), candidates.end(), [](const Scored& a, const Scored& b) {
-        return a.score > b.score;
-    });
-
-    std::vector<std::string> result;
-    for (const auto& c : candidates) {
-        result.push_back(history_texts_[c.idx]);
-        if (result.size() >= max_k) break;
-    }
-    return result;
-}
-
 std::string PersonaEngine::matchAppRuleLocked(const std::string& active_app) const {
     if (active_app.empty() || app_rules_.empty()) return "";
     std::string raw_low = toLowerAscii(trimStr(active_app));
@@ -473,31 +401,38 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
 
     std::ostringstream ss;
     const bool structured = isStructuredRequest(raw_text);
-    if (!structured) ss << kCorePolishRules;
+    // A structured task already has a specific style, and unrelated history
+    // can contaminate it. Explicit dictionary replacements still run before
+    // and after generation.
+    if (!structured) {
+        ss << kCorePolishRules;
 
-    // 1. Combine user-configured keywords & auto-mined keywords
-    std::string auto_kw = buildAutoKeywordsStringLocked();
-    if (!user_keywords_.empty() || !auto_kw.empty()) {
-        ss << "\n\n【用户常用关键词与专属纠错（遇到谐音或拆词请优先对齐为以下写法）】\n";
-        if (!user_keywords_.empty()) {
-            ss << "用户指定：" << user_keywords_ << "\n";
+        // 1. Combine user-configured keywords & auto-mined keywords
+        std::string auto_kw = buildAutoKeywordsStringLocked();
+        if (!user_keywords_.empty() || !auto_kw.empty()) {
+            ss << "\n\n【用户常用关键词与专属纠错（遇到谐音或拆词请优先对齐为以下写法）】\n";
+            if (!user_keywords_.empty()) {
+                ss << "用户指定：" << user_keywords_ << "\n";
+            }
+            if (!auto_kw.empty()) {
+                ss << "常用高频词：" << auto_kw << "\n";
+            }
         }
-        if (!auto_kw.empty()) {
-            ss << "常用高频词：" << auto_kw << "\n";
+
+        // 2. Per-app scene style adaptation
+        std::string app_rule = matchAppRuleLocked(active_app);
+        if (!app_rule.empty()) {
+            ss << "\n【当前应用输入场景（" << active_app << "）】\n"
+               << app_rule << "\n";
         }
-    }
 
-    // 2. Per-app scene style adaptation
-    std::string app_rule = matchAppRuleLocked(active_app);
-    if (!app_rule.empty()) {
-        ss << "\n【当前应用输入场景（" << active_app << "）】\n"
-           << app_rule << "\n";
-    }
+        // 3. Personal speaking style profile
+        if (!style_profile_.empty()) {
+            ss << "\n【用户个人语气偏好（仅用于保持自然语气，仍必须彻底删除所有口癖语气词和结巴重复）】\n"
+               << style_profile_ << "\n";
+        }
 
-    // 3. Personal speaking style profile
-    if (!style_profile_.empty()) {
-        ss << "\n【用户个人语气偏好（仅用于保持自然语气，仍必须彻底删除所有口癖语气词和结巴重复）】\n"
-           << style_profile_ << "\n";
+        ss << correction_style() << correction_context(raw_text);
     }
 
     // The structured prompt already contains format examples. More history can
@@ -511,17 +446,20 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
              toLowerAscii(raw_text).find("readme") != std::string::npos)) {
             ss << kDocumentExample;
         }
-        ss << kFeatureExample;
-        return ss.str();
-    }
+        if (raw_text.find("分支") != std::string::npos && raw_text.find("实验") != std::string::npos) {
+            ss << R"prompt(原文：我明天要做两组实验，帮我建两个分支，一个跑旧流程，一个跑新流程。把第三次测试的临时代码清除。如果你明白，先复述一遍。
+改写：
+我明天要做两组实验，请创建两个分支：
 
-    // 4. Real-time few-shot similar past utterances from the user
-    auto examples = retrieveSimilarLocked(raw_text, 2);
-    if (!examples.empty()) {
-        ss << "\n【用户近期相似表达参考（仅用于对齐措辞与风格，严禁照抄其中未提及的内容）】\n";
-        for (const auto& ex : examples) {
-            ss << "- " << ex << "\n";
+1. **旧流程**：在一个分支中运行旧流程。
+2. **新流程**：在另一个分支中运行新流程。
+3. **清理临时代码**：清除第三次测试的临时代码。
+
+如果你理解了，请先复述一遍我的要求。)prompt";
+        } else {
+            ss << kFeatureExample;
         }
+        return ss.str();
     }
 
     return ss.str();
@@ -704,7 +642,7 @@ std::string normalizeChineseNumbers(const std::string& text) {
 std::string PersonaEngine::applyUserReplacements(const std::string& text) const {
     if (text.empty()) return text;
 
-    std::string out = normalizeChineseNumbers(text);
+    std::string out = format_school_labels(normalizeChineseNumbers(text));
 
     std::vector<std::pair<std::string, std::string>> rules;
     {
@@ -882,8 +820,7 @@ bool PersonaEngine::learnFromHistory(const LlmCallFn& llm_fn, std::string& out_s
         out_summary = style_profile_;
     }
 
-    std::cout << "[Typevoice Persona] Updated style profile: " << new_style
-              << " | keywords: " << new_kws << std::endl;
+    std::cout << "[Typevoice Persona] Updated local style and keywords." << std::endl;
     return true;
 }
 

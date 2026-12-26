@@ -1,20 +1,42 @@
 CXX := g++
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra
+CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -MMD -MP
 ENGINE_DIR := ../engine/qwen3-asr.cpp
 BUILD_DIR := $(ENGINE_DIR)/build
-
-INCLUDES := -I$(ENGINE_DIR)/include -I$(ENGINE_DIR)/src -I$(ENGINE_DIR)/ggml/include -I$(ENGINE_DIR)/third_party
-LDFLAGS := -L$(BUILD_DIR) -Wl,-rpath,/usr/lib/typevoice -Wl,-rpath,'$$ORIGIN/../engine/qwen3-asr.cpp/build'
-LIBS := -lqwen3-asr -lggml -lggml-base -lpthread
+SRC := $(ENGINE_DIR)/src
+INCLUDES := -I../common -I$(ENGINE_DIR)/include -I$(SRC) -I$(ENGINE_DIR)/ggml/include -I$(ENGINE_DIR)/ggml/src -I$(ENGINE_DIR)/third_party
+LDFLAGS := -L$(BUILD_DIR) -Wl,-rpath,'$$ORIGIN/../engine/qwen3-asr.cpp/build' -Wl,-rpath,/usr/lib/typevoice
+LIBS := -lggml -lggml-base -lggml-cpu -lpthread
 
 TARGET := typevoice-server
-
+OBJS := $(addprefix .build/,typevoice_server.o persona_engine.o encoder_loader.o decoder_loader.o fast_asr.o audio_encoder.o mel_spectrogram.o)
 all: $(TARGET)
 
-$(TARGET): typevoice_server.cpp persona_engine.cpp persona_engine.h
-	$(CXX) $(CXXFLAGS) $(INCLUDES) typevoice_server.cpp persona_engine.cpp -o $@ $(LDFLAGS) $(LIBS)
+$(TARGET): $(OBJS)
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LIBS)
 
+.build:
+	mkdir -p $@
+
+# Apply the checked loader edits to generated sources only. Keep the upstream checkout intact.
+.build/encoder_loader.cpp .build/decoder_loader.cpp .build/fast_asr.cpp &: vram_loaders.cmake $(SRC)/gguf_loader.cpp $(SRC)/text_decoder.cpp $(SRC)/qwen3_asr.cpp | .build
+	cd .build && cmake -DENGINE=$(abspath $(ENGINE_DIR)) -P ../vram_loaders.cmake
+
+vpath %.cpp . .build $(SRC)
+.build/%.o: %.cpp | .build
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+.build/%.o: .build/%.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+test: $(TARGET) | .build
+	$(CXX) -std=c++20 -I../common ../tests/semantic_tests.cpp -o .build/semantic-tests
+	$(CXX) -std=c++20 -I../common ../tests/correction_tests.cpp -o .build/correction-tests
+	.build/semantic-tests
+	.build/correction-tests
+	./$(TARGET) --help
+
+-include $(OBJS:.o=.d)
 clean:
-	rm -f $(TARGET)
+	rm -rf .build $(TARGET)
 
-.PHONY: all clean
+.PHONY: all clean test

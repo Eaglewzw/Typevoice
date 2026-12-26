@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <future>
+#include <filesystem>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -22,42 +24,66 @@ namespace {
 
 using namespace typevoice;
 
+void on_ui(std::function<void()> callback) {
+    g_idle_add_full(
+        G_PRIORITY_DEFAULT,
+        +[](gpointer data) -> gboolean {
+            (*static_cast<std::function<void()>*>(data))();
+            return G_SOURCE_REMOVE;
+        },
+        new std::function<void()>(std::move(callback)),
+        +[](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+}
+
+Window focus_window() {
+    Display* display = XOpenDisplay(nullptr);
+    if (!display) return None;
+    Window focus = None;
+    int revert = 0;
+    XGetInputFocus(display, &focus, &revert);
+    XCloseDisplay(display);
+    return focus;
+}
+
 struct PastePayload {
     std::string text;
     bool restore_clipboard = true;
-    bool no_paste = false;
+    Window target = None;
 };
 
-void apply_paste_and_restore(GtkClipboard* cb, std::string text, bool had_prev, std::string prev_clip) {
+void apply_paste_and_restore(Window target, GtkClipboard* cb, std::string text, bool had_prev,
+                             std::string prev_clip) {
+    if (!target || target != focus_window()) return;
     gtk_clipboard_set_text(cb, text.c_str(), static_cast<gint>(text.size()));
     gtk_clipboard_store(cb);
 
-    g_timeout_add(30, +[](gpointer) -> gboolean {
-        inject_paste_shortcut();
-        return G_SOURCE_REMOVE;
-    }, nullptr);
+    g_timeout_add(
+        30,
+        +[](gpointer data) -> gboolean {
+            if (focus_window() == reinterpret_cast<Window>(data)) inject_paste_shortcut();
+            return G_SOURCE_REMOVE;
+        },
+        reinterpret_cast<gpointer>(target));
 
     if (had_prev) {
         auto* restore_str = new std::string(std::move(prev_clip));
-        g_timeout_add(280, +[](gpointer d) -> gboolean {
-            std::unique_ptr<std::string> s(static_cast<std::string*>(d));
-            GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-            gtk_clipboard_set_text(c, s->c_str(), static_cast<gint>(s->size()));
-            return G_SOURCE_REMOVE;
-        }, restore_str);
+        g_timeout_add(
+            280,
+            +[](gpointer d) -> gboolean {
+                std::unique_ptr<std::string> s(static_cast<std::string*>(d));
+                GtkClipboard* c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+                gtk_clipboard_set_text(c, s->c_str(), static_cast<gint>(s->size()));
+                return G_SOURCE_REMOVE;
+            },
+            restore_str);
     }
 }
 
 gboolean paste_on_main_thread(gpointer data) {
     std::unique_ptr<PastePayload> p(static_cast<PastePayload*>(data));
-    if (p->no_paste) {
-        std::cout << "[Typevoice] Output: " << p->text << std::endl;
-        return G_SOURCE_REMOVE;
-    }
-
     GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (!p->restore_clipboard) {
-        apply_paste_and_restore(cb, std::move(p->text), false, "");
+        apply_paste_and_restore(p->target, cb, std::move(p->text), false, "");
         return G_SOURCE_REMOVE;
     }
 
@@ -65,7 +91,8 @@ gboolean paste_on_main_thread(gpointer data) {
         std::unique_ptr<PastePayload> payload(static_cast<PastePayload*>(user_data));
         bool had_prev = (old_text != nullptr);
         std::string prev = had_prev ? std::string(old_text) : std::string();
-        apply_paste_and_restore(clipboard, std::move(payload->text), had_prev, std::move(prev));
+        apply_paste_and_restore(payload->target, clipboard, std::move(payload->text), had_prev,
+                                std::move(prev));
     };
     gtk_clipboard_request_text(cb, on_got_text, p.release());
     return G_SOURCE_REMOVE;
@@ -74,7 +101,8 @@ gboolean paste_on_main_thread(gpointer data) {
 void print_usage(const char* prog) {
     std::cout << "Typevoice: Local Voice Dictation Studio (X11 + GTK3)\n\n"
               << "Usage: " << prog << " [options]\n"
-              << "  --hotkey <key>         Global trigger key: ralt (default), rctrl, f9, f8, super_r, caps\n"
+              << "  --hotkey <key>         Global trigger key: ralt (default), lalt, alt, rctrl, f9, f8, "
+                 "super_r, caps\n"
               << "  --mode <toggle|ptt>    toggle = tap start / tap stop (default), ptt = hold to speak\n"
               << "  --backend <pulse|alsa> Audio backend (default: pulse)\n"
               << "  --device <name>        Audio device (e.g. plughw:2,0)\n"
@@ -87,69 +115,70 @@ void print_usage(const char* prog) {
 }
 
 struct ManagedServices {
-    std::mutex pids_mtx;
-    std::vector<pid_t> pids;
-    bool is_local = false;
+    std::future<void> worker;
+    std::vector<pid_t> children;
+    bool managed = false;
+    bool units = false;
 
-    void spawn_if_executable(const char* path) {
+    void spawn(const char* name) {
+        std::error_code ec;
+        auto sibling = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / name;
+        if (ec || access(sibling.c_str(), X_OK) != 0) sibling = std::filesystem::path("/usr/bin") / name;
+        auto path = sibling.c_str();
         if (access(path, X_OK) != 0) return;
-        pid_t pid = fork();
+        auto pid = fork();
         if (pid == 0) {
             setsid();
             execl(path, path, static_cast<char*>(nullptr));
             _exit(127);
-        } else if (pid > 0) {
-            {
-                std::lock_guard<std::mutex> lk(pids_mtx);
-                pids.push_back(pid);
-            }
-            std::cout << "[Typevoice] Auto-started background service: " << path << " (pid=" << pid << ")" << std::endl;
         }
+        if (pid > 0) children.push_back(pid);
     }
 
-    void ensure_running(const Config& cfg) {
-        is_local = (cfg.server_url.find("127.0.0.1") != std::string::npos ||
-                    cfg.server_url.find("localhost") != std::string::npos);
-        if (!is_local) return;
-
-        // Always request systemd to start both backend services asynchronously (100% idempotent
-        // whether launched from GNOME desktop .scope, terminal, or qwen3-typeless.service).
-        // Fall back to direct spawn only if systemd user units are unavailable.
-        std::string server_url = cfg.server_url;
-        std::thread([this, server_url]() {
-            int rc = std::system("systemctl --user start qwen3-asr-server typevoice-polisher >/dev/null 2>&1");
-            if (rc != 0) {
-                if (!check_server_health(server_url)) {
-                    spawn_if_executable("/usr/bin/qwen3-asr-server");
-                }
-                if (!check_server_health("http://127.0.0.1:8001/health")) {
-                    spawn_if_executable("/usr/bin/qwen3-polisher-server");
-                }
-            }
-        }).detach();
-    }
-
-    void stop_all() {
-        if (is_local) {
-            // Stop systemd-managed ASR & polisher services together with Typevoice to free all VRAM/RAM
-            int rc = std::system("systemctl --user stop qwen3-asr-server typevoice-polisher >/dev/null 2>&1");
-            (void)rc;
-        }
-        std::lock_guard<std::mutex> lk(pids_mtx);
-        for (pid_t pid : pids) {
-            if (pid > 0) {
-                kill(-pid, SIGTERM);
+    void stop_children() {
+        for (auto pid : children) {
+            if (waitpid(pid, nullptr, WNOHANG) == 0) {
                 kill(pid, SIGTERM);
-                waitpid(pid, nullptr, WNOHANG);
+                waitpid(pid, nullptr, 0);
             }
         }
-        pids.clear();
+        children.clear();
     }
 
-    ~ManagedServices() { stop_all(); }
+    void ensure_running(const Config& cfg, bool restart = false) {
+        managed = cfg.server_url == "http://127.0.0.1:8000/transcribe" ||
+                  cfg.server_url == "http://localhost:8000/transcribe";
+        if (!managed) return;
+        if (worker.valid()) worker.wait();
+        worker = std::async(std::launch::async, [this, cfg, restart] {
+            if (restart) stop_children();
+            // The wrappers read the persisted GPU setting. Stopping polishing
+            // also unloads the model when only raw dictation is wanted.
+            if (!cfg.polish && std::system("systemctl --user stop typevoice-polisher >/dev/null 2>&1") != 0)
+                std::cerr << "Could not stop polisher unit.\n";
+            std::string cmd = std::string("systemctl --user ") + (restart ? "restart" : "start") +
+                              " qwen3-asr-server" + (cfg.polish ? " typevoice-polisher" : "") +
+                              " >/dev/null 2>&1";
+            units = std::system(cmd.c_str()) == 0;
+            if (!units) {
+                if (!check_server_health(cfg.server_url)) spawn("qwen3-asr-server");
+                if (cfg.polish && !check_server_health("http://127.0.0.1:8001/health"))
+                    spawn("qwen3-polisher-server");
+            }
+        });
+    }
+
+    void shutdown() {
+        if (worker.valid()) worker.wait();
+        if (managed && units &&
+            std::system(
+                "systemctl --user --no-block stop qwen3-asr-server typevoice-polisher >/dev/null 2>&1") != 0)
+            std::cerr << "Could not stop server units.\n";
+        stop_children();
+    }
 };
 
-}  // namespace
+} // namespace
 
 int main(int argc, char** argv) {
     Config cfg;
@@ -209,7 +238,7 @@ int main(int argc, char** argv) {
     gtk_init(&argc, &argv);
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
-    // Auto-start local ASR & Qwen3-1.7B polisher services if not already running
+    // Only manage the default local services. Custom endpoints retain their lifecycle.
     ManagedServices managed_services;
     managed_services.ensure_running(cfg);
 
@@ -226,73 +255,77 @@ int main(int argc, char** argv) {
     GlobalHotkeyWatcher watcher;
 
     // Async-signal-safe GLib Unix signal handlers
-    g_unix_signal_add(SIGINT, +[](gpointer) -> gboolean {
-        gtk_main_quit();
-        return G_SOURCE_REMOVE;
-    }, nullptr);
-    g_unix_signal_add(SIGTERM, +[](gpointer) -> gboolean {
-        gtk_main_quit();
-        return G_SOURCE_REMOVE;
-    }, nullptr);
-    g_unix_signal_add(SIGUSR1, +[](gpointer data) -> gboolean {
-        auto* win = static_cast<MainWindow*>(data);
-        if (win) win->present();
-        return G_SOURCE_CONTINUE;
-    }, &main_win);
+    g_unix_signal_add(
+        SIGINT,
+        +[](gpointer) -> gboolean {
+            gtk_main_quit();
+            return G_SOURCE_REMOVE;
+        },
+        nullptr);
+    g_unix_signal_add(
+        SIGTERM,
+        +[](gpointer) -> gboolean {
+            gtk_main_quit();
+            return G_SOURCE_REMOVE;
+        },
+        nullptr);
+    // WebKit uses SIGUSR1 internally.
+    g_unix_signal_add(
+        SIGUSR2,
+        +[](gpointer data) -> gboolean {
+            auto* win = static_cast<MainWindow*>(data);
+            if (win) win->present();
+            return G_SOURCE_CONTINUE;
+        },
+        &main_win);
 
-    auto finish_and_transcribe = [&](std::vector<int16_t> pcm) {
-        int dur_ms = static_cast<int>(pcm.size() * 1000 / kSampleRate);
-        if (dur_ms < kMinRecordMs) {
+    bool processing = false;
+    Window target = None;
+    std::thread transcription;
+    auto finish_and_transcribe = [&](std::vector<int16_t> pcm, bool imported = false) {
+        if (processing || is_recording.load()) return;
+        if (pcm.size() < kMinRecordMs * kSampleRate / 1000) {
             hud.set_state(UiState::Hidden);
             main_win.set_dictation_state(UiState::Hidden);
+            main_win.toast("录音太短");
             return;
         }
-
-        hud.set_state(UiState::Processing, "识别中...");
+        processing = true;
+        hud.set_state(UiState::Processing);
         main_win.set_dictation_state(UiState::Processing);
-
-        Config snap;
-        {
-            std::lock_guard<std::mutex> lk(cfg_mtx);
-            snap = cfg;
-        }
-
-        std::string active_app = get_active_app_name();
-        std::thread([snap, active_app, pcm = std::move(pcm), &hud, &main_win]() {
-            std::string text, raw_text, lang, ms;
-            if (!post_pcm_to_server(snap, pcm, text, lang, ms, active_app, &raw_text)) {
-                hud.set_state(UiState::Error, "服务未连接");
-                main_win.set_dictation_state(
-                    UiState::Error, "服务未连接，请确认 qwen3-asr-server 正在运行");
-                return;
-            }
-            if (text.empty()) {
-                hud.set_state(UiState::Hidden);
-                main_win.set_dictation_state(UiState::Hidden);
-                return;
-            }
-
-            std::cout << "[Typevoice] (" << ms << "ms) " << text << std::endl;
-            hud.set_state(UiState::Done, snap.no_paste ? "已记录" : "已输入");
-            main_win.set_dictation_state(UiState::Hidden);
-
+        if (transcription.joinable()) transcription.join();
+        const auto active_app = imported ? "" : get_active_app_name();
+        const auto destination = imported || cfg.no_paste ? None : target;
+        transcription = std::thread([&, snap = cfg, active_app, destination, pcm = std::move(pcm)] {
             HistoryEntry entry;
+            bool ok = post_pcm_to_server(snap, pcm, entry.text, entry.language, entry.latency_ms, active_app,
+                                         &entry.raw_text, &entry.polish_status);
             entry.id = unique_entry_id();
             entry.timestamp = current_time_str();
             entry.date = current_date_str();
-            entry.language = lang;
-            entry.latency_ms = ms;
-            entry.text = text;
-            entry.raw_text = raw_text;
-            main_win.add_entry_async(entry);
-
-            auto* payload = new PastePayload{text, snap.restore_clipboard, snap.no_paste};
-            g_idle_add(paste_on_main_thread, payload);
-        }).detach();
+            on_ui([&, ok, entry = std::move(entry), destination, restore = snap.restore_clipboard] {
+                processing = false;
+                main_win.set_dictation_state(UiState::Hidden);
+                if (!ok || entry.text.empty()) {
+                    hud.set_state(UiState::Error);
+                    main_win.toast(ok ? "未识别到语音，请检查录音设备。" : "本地识别失败，请检查服务。");
+                    return;
+                }
+                hud.set_state(UiState::Done);
+                main_win.add_entry(entry);
+                if (destination) {
+                    if (focus_window() != destination)
+                        main_win.toast("焦点已变化，结果仅保存到历史记录。");
+                    else
+                        paste_on_main_thread(new PastePayload{entry.text, restore, destination});
+                }
+            });
+        });
     };
 
     auto start_recording = [&](UiState state) {
-        if (is_recording.load()) return;
+        if (processing || is_recording.load()) return;
+        target = focus_window();
         Config snap;
         {
             std::lock_guard<std::mutex> lk(cfg_mtx);
@@ -300,7 +333,7 @@ int main(int argc, char** argv) {
         }
         if (recorder.start(snap, &live_rms)) {
             is_recording.store(true);
-            if (snap.sound_cue) play_sound_cue(SoundCue::Start);
+            if (snap.sound_cue) play_sound_cue(SoundCue::Start, snap.sound_theme);
             hud.set_state(state, "正在录制");
             main_win.set_dictation_state(state);
         } else {
@@ -311,26 +344,16 @@ int main(int argc, char** argv) {
 
     auto stop_recording = [&]() {
         if (!is_recording.exchange(false)) return;
-        bool cue = true;
-        {
-            std::lock_guard<std::mutex> lk(cfg_mtx);
-            cue = cfg.sound_cue;
-        }
-        if (cue) play_sound_cue(SoundCue::Stop);
+        if (cfg.sound_cue) play_sound_cue(SoundCue::Stop, cfg.sound_theme);
         auto pcm = recorder.stop_and_take();
         finish_and_transcribe(std::move(pcm));
     };
 
     auto cancel_recording = [&]() {
         if (!is_recording.exchange(false)) return;
-        bool cue = true;
-        {
-            std::lock_guard<std::mutex> lk(cfg_mtx);
-            cue = cfg.sound_cue;
-        }
-        if (cue) play_sound_cue(SoundCue::Cancel);
+        if (cfg.sound_cue) play_sound_cue(SoundCue::Cancel, cfg.sound_theme);
         recorder.stop_and_take();
-        hud.set_state(UiState::Hidden);
+        hud.set_state(UiState::Done, "取消");
         main_win.set_dictation_state(UiState::Hidden);
     };
 
@@ -343,16 +366,14 @@ int main(int argc, char** argv) {
     };
 
     main_win.init(
-        &cfg,
-        &cfg_mtx,
-        &live_rms,
-        toggle_recording_from_ui,
-        [&]() { watcher.request_reload_hotkey(); });
+        &cfg, &cfg_mtx, &hud, toggle_recording_from_ui, [&]() { watcher.request_reload_hotkey(); },
+        [&]() { managed_services.ensure_running(cfg, true); },
+        [&](std::vector<int16_t> pcm) { finish_and_transcribe(std::move(pcm), true); });
 
     GlobalHotkeyWatcher::Callbacks cbs;
-    cbs.on_start_recording = start_recording;
-    cbs.on_stop_recording = stop_recording;
-    cbs.on_cancel_recording = cancel_recording;
+    cbs.on_start_recording = [&](UiState state) { on_ui([&, state] { start_recording(state); }); };
+    cbs.on_stop_recording = [&] { on_ui(stop_recording); };
+    cbs.on_cancel_recording = [&] { on_ui(cancel_recording); };
     watcher.start(&cfg, &cfg_mtx, &is_recording, std::move(cbs));
 
     gtk_main();
@@ -360,6 +381,8 @@ int main(int argc, char** argv) {
     watcher.stop();
     is_recording.store(false);
     recorder.stop_and_take();
+    managed_services.shutdown();
+    if (transcription.joinable()) transcription.join();
     main_win.shutdown();
     curl_global_cleanup();
     close(lock_fd);

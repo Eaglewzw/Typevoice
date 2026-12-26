@@ -1,59 +1,73 @@
-# 安装与构建指南
+# Linux 安装与构建指南
 
-## 1. 目录结构
+## 1. 下载模型
 
-```text
-Typevoice/
-├── app/                # C++17 桌面客户端（主界面、托盘选麦菜单、悬浮胶囊、录音、热键、提示音）
-├── server_cpp/         # C++20 本地推理服务（基于 qwen3-asr.cpp / GGML，CUDA + CPU 自动回退）
-├── assets/             # 图标、预览图与测试样例音频
-├── packaging/          # Debian (.deb) 打包脚本
-├── engine/             # 外部推理引擎 qwen3-asr.cpp（按需克隆，不入库）
-├── models/             # 本地 GGUF 模型权重（qwen3-asr-1.7b-f16.gguf，不入库）
-└── dist/               # 构建生成的 .deb 安装包输出目录（不入库）
-```
+Typevoice 面向 x86-64 Linux 的 X11 会话。默认使用与 [Windows 分支](https://github.com/Eaglewzw/Typevoice/tree/feat/windows-native) 相同的两份 GGUF，下载约 6.78 GB。权重独立于安装包，下载完成后可离线听写。
 
-## 2. 一键安装（纯 C++，零 Python 运行环境）
+| 用途 | 权重 | 下载大小 |
+| --- | --- | --- |
+| 语音识别 | [qwen3-asr-1.7b-q4_1.gguf](https://huggingface.co/Jaffe2718/Qwen3-ASR-GGUF) | 2.50 GB |
+| 文本润色 | [Qwen3-4B-Q8_0.gguf](https://huggingface.co/Qwen/Qwen3-4B-GGUF) | 4.28 GB |
 
-安装 `.deb` 后执行一次初始化即可（有 NVIDIA 显卡自动走 CUDA 加速，无显卡自动切 CPU 运行）：
+在仓库根目录执行以下命令。脚本支持断点续传，按固定版本校验 SHA-256。重复执行时会校验已有文件。
 
 ```bash
-sudo apt install ./dist/typevoice_1.0.0_amd64.deb
-typevoice-setup
+TYPEVOICE_MODEL_DIR="$HOME/.local/share/typevoice/models" bash packaging/download_models.sh
 ```
 
-- 屏幕右上角系统托盘会出现 Typevoice 图标，支持直接展开「选择麦克风」二级菜单切换外设。
-- 任意应用中**轻按 `Right Alt` 开始说话（提示音），再按一次自动上屏（提示音）**；录音中按 `Esc` 取消。
+也可以在工程内执行 `bash packaging/download_models.sh`，文件保存在 `models/`。安装后的服务会搜索用户模型目录、安装目录下的 `usr/models/`、`/opt/typevoice/models/` 和 `~/Python/Qwen3-ASR/models/`。其他路径可在两个推理服务的 systemd 环境中设置 `TYPEVOICE_MODEL_DIR`，也可分别指定 `QWEN3_ASR_MODEL` 和 `TYPEVOICE_POLISH_MODEL` 的绝对路径。
+
+## 2. 安装与验证
+
+使用与本机 CPU、显卡和运行库兼容的包。CUDA 构建需要对应的驱动和 CUDA 运行库。没有 CUDA 运行库时可以按下节构建 CPU 版本。
+
+```bash
+sudo apt install ./dist/typevoice_1.1.0_amd64.deb
+typevoice-setup
+systemctl --user status qwen3-typeless qwen3-asr-server typevoice-polisher
+curl -fsS http://127.0.0.1:8000/health
+```
+
+在首页点击 **测试中文样例**。正常情况下，最近记录会显示“甚至出现交易几乎停滞的情况。”导入的音频和测试样例只写入历史。导入支持 16 位 PCM WAV、单声道或双声道、8–96 kHz，时长上限为 180 秒。
 
 ## 3. 从源码构建
 
-安装编译依赖（Ubuntu / Debian X11）：
+Ubuntu / Debian 上需要 C++20、GNU Make 4.3 及以上、CMake 及 WebKitGTK 4.1 开发包。安装依赖后，在仓库根目录运行以下命令。已克隆引擎时跳过对应的 clone 命令。
 
 ```bash
-sudo apt install g++ cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev libxtst-dev libpulse-dev libasound2-dev libcurl4-openssl-dev
-```
+sudo apt install git curl build-essential cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev nlohmann-json3-dev libx11-dev libxi-dev libxtst-dev libpulse-dev libasound2-dev libcurl4-openssl-dev
 
-克隆并编译 GGML 推理引擎（有 CUDA 工具链时加 `-DGGML_CUDA=ON`，纯 CPU 则去掉该参数）：
+git clone https://github.com/predict-woo/qwen3-asr.cpp.git engine/qwen3-asr.cpp
+git -C engine/qwen3-asr.cpp checkout 6dcc586e5073fd6e85ee5728e75f0903d6c70c6c
+git -C engine/qwen3-asr.cpp submodule update --init --recursive
+git clone https://github.com/ggml-org/llama.cpp.git engine/llama.cpp
+git -C engine/llama.cpp checkout cd2112da81ab533ee19315bb1dc94c128f368a44
 
-```bash
-git clone --recursive https://github.com/predict-woo/qwen3-asr.cpp.git engine/qwen3-asr.cpp
-cmake -S engine/qwen3-asr.cpp -B engine/qwen3-asr.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DQWEN3_ASR_TEST=OFF
-cmake --build engine/qwen3-asr.cpp/build -j$(nproc)
-```
+# 已安装 CUDA 工具链时可将 OFF 改为 ON
+cuda=OFF
+cmake -S engine/qwen3-asr.cpp -B engine/qwen3-asr.cpp/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA="$cuda" -DQWEN3_ASR_TEST=OFF
+cmake --build engine/qwen3-asr.cpp/build --target ggml -j4
+cmake -S engine/llama.cpp -B engine/llama.cpp/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA="$cuda" -DBUILD_SHARED_LIBS=OFF \
+  -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_UI=OFF
+cmake --build engine/llama.cpp/build --target llama-server -j4
 
-编译客户端、纯 C++ 服务端并打包 `.deb`：
-
-```bash
-make -C app
-make -C server_cpp
+make -C app -j4 test
+make -C server_cpp -j4 test
 bash packaging/build_deb.sh
 ```
 
+客户端将界面、图标、提示音与样音编入可执行文件。识别服务从固定版本的引擎源码生成加载器，以免重复分配解码器权重。GPU 同步上传完成后释放文件映射，CPU 模式保留映射。升级引擎时需要复查 `server_cpp/vram_loaders.cmake` 的匹配条件。
+
 ## 4. 偏好设置
 
-点击右上角托盘图标 → **偏好设置**（或直接在托盘「选择麦克风」二级菜单切换）：
-- **录音设备**：自动枚举 PulseAudio 与 ALSA 硬件麦克风
-- **全局快捷键**：`Right Alt` / `Right Ctrl` / `F9` / `F8` / `Right Super`
-- **触发方式**：`按一下切换`（默认） / `按住说话`
-- **识别语言**：自动识别 52 种语言/方言，或强制指定语种
-- **提示音**：手机水滴/玻璃质感开始与结束提示音开关
+- 默认轻按右 Alt 开始录音，再按一次结束。Esc 取消。支持左 Alt、任意 Alt、右 Ctrl、F8、F9、右 Super 和 Caps Lock，也可选按住说话。
+- 托盘和偏好设置都能切换麦克风。默认只在录音时显示悬浮窗，也可以开启常驻模式。
+- 开启自动输入后，识别结束时若焦点已切换，结果只保存在历史记录中。可选择粘贴后恢复剪贴板文本。
+- 可试听内置提示音。自定义音效请放在 `~/.local/share/typevoice/sounds/<名称>/` 下，每组包括 `start.wav` 和 `stop.wav`。
+- 切换 GPU 或自动润色会重启受管的本机推理服务。关闭自动润色可卸载 4B 模型。资源监控按进程显示常驻内存，通过 `nvidia-smi` 获取显存。无法取得的数值显示为破折号。
+
+## 5. 历史和隐私
+
+配置保存在 `~/.config/qwen3-typeless/config`，历史、个人词典和纠错记忆保存在 `~/.local/share/typevoice/`。支持整段纠错、从原文重新润色和导出 Markdown。更改正文并保存时还会追加一条[本地训练样本](data/corrections/README.md)。取消“用于个人纠错记忆”只影响记忆复用。删除历史条目时，已保存的训练样本和纠错记忆会保留。

@@ -4,7 +4,7 @@
 
 <h1 align="center">Typevoice</h1>
 
-<p align="center">基于 Qwen3-ASR-1.7B 的全栈纯 C++ 本地 Linux 语音输入工具，按一下说话，再按一下直接上屏。</p>
+<p align="center">Linux 本地语音输入。轻按右 Alt 开始说话，再按一次将整理好的文字输入到光标处。</p>
 
 <p align="center">
   <a href="GUIDE.md"><strong>安装与构建</strong></a>　·　
@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <img src="assets/preview.svg" alt="Typevoice 预览" width="100%"/>
+  <img src="assets/preview.png" alt="Typevoice 预览" width="100%"/>
 </p>
 
 <p align="center">
-  100% 纯 C++ 零 Python 依赖 · GGML CUDA / CPU 自动适配 · 稳态延迟 ~81ms · 右上角托盘选麦 · 52 种语言与方言
+  Qwen3-ASR-1.7B Q4_1 识别 · Qwen3-4B Q8_0 润色 · CUDA / CPU · 整段纠错 · 本地词典
 </p>
 
 <p align="center">

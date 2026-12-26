@@ -23,8 +23,8 @@ struct PersonaSnapshot {
 
 // Local personal language alignment engine:
 // 1. Persists user keywords/mappings + auto-mined frequent terms + speaking style profile
-// 2. Retrieves top-K similar past utterances from history.tsv for real-time few-shot alignment
-// 3. Periodically distills speaking style & domain keywords using local Qwen3-1.7B
+// 2. Uses approved personal corrections for real-time few-shot alignment
+// 3. Periodically distills speaking style & domain keywords using local Qwen3
 class PersonaEngine {
 public:
     using LlmCallFn = std::function<std::string(const std::string& sys_prompt,
@@ -67,7 +67,6 @@ private:
     void loadHistoryLocked();
     void mineKeywordsFromTextLocked(const std::string& text);
     std::string buildAutoKeywordsStringLocked() const;
-    std::vector<std::string> retrieveSimilarLocked(const std::string& query, size_t max_k) const;
 
     mutable std::mutex mtx_;
     bool auto_learn_ = true;

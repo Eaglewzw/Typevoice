@@ -1,5 +1,9 @@
+#include "../common/correction_memory.h"
+#include "../common/semantic_guard.h"
 #include "persona_engine.h"
+#include "../common/json_string.h"
 #include "qwen3_asr.h"
+#include "ggml-backend.h"
 #include "httplib.h"
 
 #include <algorithm>
@@ -18,102 +22,15 @@
 
 namespace {
 
+std::string model_alias = "qwen3-4b";
 httplib::Server* g_server = nullptr;
 
 void handle_signal(int) {
     if (g_server) g_server->stop();
 }
 
-std::string json_escape(const std::string& input) {
-    std::string out;
-    out.reserve(input.size() + 16);
-    for (unsigned char c : input) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += static_cast<char>(c);
-                }
-        }
-    }
-    return out;
-}
-
-void append_utf8(std::string& out, uint32_t cp) {
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
-std::string extract_json_string_field(const std::string& json, const std::string& key, size_t search_from = 0) {
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle, search_from);
-    if (pos == std::string::npos) return "";
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':' || json[pos] == '\t' || json[pos] == '\n')) ++pos;
-    if (pos >= json.size() || json[pos] != '"') return "";
-    ++pos;
-
-    std::string out;
-    for (size_t i = pos; i < json.size(); ++i) {
-        char c = json[i];
-        if (c == '\\' && i + 1 < json.size()) {
-            char next = json[++i];
-            if (next == 'n') out.push_back('\n');
-            else if (next == 't') out.push_back('\t');
-            else if (next == 'r') out.push_back('\r');
-            else if (next == 'u' && i + 4 < json.size()) {
-                uint32_t cp = '?';
-                try {
-                    cp = static_cast<uint32_t>(std::stoul(json.substr(i + 1, 4), nullptr, 16));
-                } catch (...) {
-                    cp = '?';
-                }
-                i += 4;
-                if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < json.size() &&
-                    json[i + 1] == '\\' && json[i + 2] == 'u') {
-                    try {
-                        uint32_t low = static_cast<uint32_t>(std::stoul(json.substr(i + 3, 4), nullptr, 16));
-                        if (low >= 0xDC00 && low <= 0xDFFF) {
-                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-                            i += 6;
-                        }
-                    } catch (...) {}
-                }
-                append_utf8(out, cp);
-            } else {
-                out.push_back(next);
-            }
-        } else if (c == '"') {
-            break;
-        } else {
-            out.push_back(c);
-        }
-    }
-    return out;
-}
+using typevoice::json_escape;
+using typevoice::extract_json_string_field;
 
 bool extract_json_bool_field(const std::string& json, const std::string& key, bool default_val) {
     std::string needle = "\"" + key + "\"";
@@ -147,6 +64,7 @@ std::string strip_think_tags(const std::string& s) {
     return trim(s);
 }
 
+
 std::string call_local_llm(const std::string& polish_host, int polish_port,
                            const std::string& sys_prompt,
                            const std::string& user_prompt,
@@ -157,10 +75,10 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
 
     httplib::Client cli(polish_host, polish_port);
     cli.set_connection_timeout(1, 0);
-    cli.set_read_timeout(12, 0);
+    cli.set_read_timeout(45, 0);
 
     std::string payload =
-        std::string("{\"model\":\"qwen3-1.7b\",") +
+        std::string("{\"model\":\"") + json_escape(model_alias) + "\"," +
         (structured ? "\"temperature\":0," : "\"temperature\":0.1,") +
         "\"top_p\":0.8,"
         "\"max_tokens\":" + std::to_string(max_tokens) + ","
@@ -179,17 +97,34 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     return strip_think_tags(extract_openai_content(res->body));
 }
 
+enum class Polish { Failed, Applied, Reviewed, Protected };
+
+const char* polish_status(Polish result) {
+    switch (result) {
+        case Polish::Applied: return "applied";
+        case Polish::Reviewed: return "reviewed";
+        case Polish::Protected: return "protected";
+        default: return "failed";
+    }
+}
+
 std::string polish_with_local_llm(const std::string& polish_host, int polish_port,
                                   const typevoice::PersonaEngine& persona,
                                   const std::string& raw_text,
-                                  const std::string& active_app) {
+                                  const std::string& active_app, Polish& status) {
+    status = Polish::Failed;
     if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
         return raw_text;
     }
 
     const bool structured = typevoice::isStructuredRequest(raw_text);
     std::string sys_prompt = persona.buildSystemPrompt(raw_text, active_app);
-    std::string input = raw_text;
+    // A repeated salutation is meaningful even when the speaker stutters.
+    const auto source = typevoice::prepare_dictation(raw_text);
+    std::string input = source;
+    const std::string structured_review = structured ? sys_prompt : "";
+    if (structured) sys_prompt += "\n\n请按示例格式分条改写以下原文，不要遗漏时间或要求，不要擅自改变操作对象。";
+    else sys_prompt += "\n本次听写的内容高于历史习惯和示例。保留句首称呼一次，不得省略请求的动作或改动事实。";
     if (structured) {
         // Only disambiguate this ASR homophone in a UI correction request.
         if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
@@ -201,11 +136,30 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         }
         input = "原文：" + input + "\n改写：";
     }
-    std::string cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", 512, structured);
-    // Safety guard against empty or runaway expansion
-    if (cleaned.empty() || cleaned.size() > raw_text.size() * 2 + 64) {
-        return raw_text;
+    const int limit = std::clamp(static_cast<int>(raw_text.size()), 512, 2048);
+    auto acceptable = [&](const std::string& text) {
+        return !text.empty() && text.size() <= raw_text.size() * 2 + 64;
+    };
+    auto cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", limit, structured);
+    if (!acceptable(cleaned)) return raw_text;
+    cleaned = typevoice::collapse_address(cleaned);
+    if (typevoice::semantic_risk(source, cleaned, structured)) {
+        // Retry from the source without the rejected draft.
+        // Keep the original if the review still changes important details.
+        const std::string review = structured ? structured_review : "你是听写校对员。严格保留原意，只做最少的口语整理。"
+            "保留开头的称呼一次、请求的动作、疑问和语气。不要改换人称，保留原有的咱们、我们、你们等主语。保留时间、数字、条件、否定、暂缓和先后关系。"
+            "去除无意义的填充词和结巴，若明确改口只采用最后的内容。"
+            "禁止回答、扩写或概括。仅输出原语言成稿。";
+        auto retry = typevoice::collapse_address(
+            call_local_llm(polish_host, polish_port, review, input + " /no_think", limit, true));
+        if (!acceptable(retry) || typevoice::semantic_risk(source, retry, structured)) {
+            status = Polish::Protected;
+            return source;
+        }
+        status = Polish::Reviewed;
+        return retry;
     }
+    status = Polish::Applied;
     return cleaned;
 }
 
@@ -336,7 +290,7 @@ std::string persona_to_json(const typevoice::PersonaSnapshot& snap) {
 }
 
 void print_usage(const char* prog) {
-    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3-1.7B Personal Polisher)\n\n"
+    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3 Personal Polisher)\n\n"
               << "Usage: " << prog << " [options]\n"
               << "  -m, --model <path>     Path to Qwen3-ASR GGUF model\n"
               << "  --host <host>          Bind host (default: 127.0.0.1)\n"
@@ -350,7 +304,9 @@ void print_usage(const char* prog) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string model_path = "/home/verser/Python/Qwen3-ASR/models/qwen3-asr-1.7b-f16.gguf";
+    std::string model_path = "models/qwen3-asr-1.7b-q4_1.gguf";
+    if (!std::filesystem::exists(model_path)) model_path = "models/qwen3-asr-1.7b-f16.gguf";
+    if (const char* alias = std::getenv("TYPEVOICE_POLISH_ALIAS")) model_alias = alias;
     std::string host = "127.0.0.1";
     int port = 8000;
     std::string polish_host = "127.0.0.1";
@@ -408,6 +364,7 @@ int main(int argc, char** argv) {
     }
     double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load0).count();
 
+
     typevoice::PersonaEngine persona;
     persona.load();
 
@@ -429,9 +386,26 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    svr.Get("/health", [polish_port](const httplib::Request&, httplib::Response& res) {
+    auto gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+    std::string backend = gpu ? ggml_backend_dev_name(gpu) : "CPU";
+    std::string device = gpu ? ggml_backend_dev_description(gpu) : "";
+    std::cout << "[Typevoice] Backend: " << backend << " " << device << std::endl;
+    std::string asr_model = model_path.find("q4_1") != std::string::npos ? "Qwen3-ASR · Q4_1" :
+                            model_path.find("f16") != std::string::npos ? "Qwen3-ASR · F16" : "Qwen3-ASR";
+    svr.Get("/health", [polish_host, polish_port, backend, device, asr_model](const httplib::Request&, httplib::Response& res) {
         std::string body = std::string("{\"status\":\"ok\",\"model_loaded\":true,\"engine\":\"qwen3-asr.cpp\",\"polish_enabled\":")
-                         + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true}";
+                         + (polish_port > 0 ? "true" : "false") + ",\"persona_enabled\":true"
+                         + ",\"backend\":\"" + json_escape(backend) + "\",\"device\":\"" + json_escape(device) + "\"";
+        body += ",\"pid\":" + std::to_string(getpid()) + ",\"asr_model\":\"" + asr_model + "\"";
+        bool ready = false;
+        if (polish_port > 0) {
+            httplib::Client cli(polish_host, polish_port);
+            cli.set_connection_timeout(0, 250000);
+            cli.set_read_timeout(0, 500000);
+            auto result = cli.Get("/health");
+            ready = result && result->status == 200;
+        }
+        body += std::string(",\"polish_ready\":") + (ready ? "true}" : "false}");
         res.set_content(body, "application/json");
     });
 
@@ -475,9 +449,13 @@ int main(int argc, char** argv) {
             return;
         }
         std::string pre = persona.applyUserReplacements(input);
-        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app);
+        Polish outcome{};
+        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app, outcome);
+        bool applied = outcome == Polish::Applied || outcome == Polish::Reviewed;
         polished = persona.applyUserReplacements(polished);
-        res.set_content("{\"text\":\"" + json_escape(polished) + "\"}", "application/json");
+        res.set_content("{\"text\":\"" + json_escape(polished) + "\",\"polish_applied\":" +
+                        (applied ? "true" : "false") + ",\"polish_status\":\"" + polish_status(outcome) + "\"}",
+                        "application/json");
     });
 
     svr.Post("/transcribe", [&](const httplib::Request& req, httplib::Response& res) {
@@ -559,20 +537,35 @@ int main(int argc, char** argv) {
             pieces.push_back(std::move(chunk_raw));
         }
 
-        // VAD boundaries often separate an instruction from its correction.
-        // Keep ordinary dictation and texts too long for a 512-token reply chunked.
-        constexpr size_t kMaxJoinedBytes = 1350;
-        if (do_polish && pieces.size() > 1 && raw_text.size() <= kMaxJoinedBytes &&
-            typevoice::isStructuredRequest(raw_text)) {
-            pieces = {raw_text};
+        // Only replay a user-approved edit on a full transcript match, never
+        // on one matching fragment of a different, longer utterance.
+        std::string remembered;
+        if (do_polish && polish_port > 0 && !raw_text.empty()) {
+            remembered = typevoice::exact_correction(raw_text);
+            if (!remembered.empty()) pieces.clear();
+            else if (pieces.size() > 1 && raw_text.size() <= 3600) pieces = {raw_text};
         }
         std::string final_text;
+        size_t polished = 0, attempted = 0, guarded = 0, reviewed = 0;
         for (const auto& piece : pieces) {
             std::string text = persona.applyUserReplacements(piece);
-            if (do_polish) {
-                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app);
+            if (do_polish && polish_port > 0 && text.size() >= 4) {
+                ++attempted;
+                Polish outcome{};
+                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app, outcome);
+                if (outcome == Polish::Protected) ++guarded;
+                if (outcome == Polish::Reviewed) ++reviewed;
+                if (outcome == Polish::Applied || outcome == Polish::Reviewed) ++polished;
             }
             append_chunk_text(final_text, persona.applyUserReplacements(text));
+        }
+
+        const char* status = !attempted ? "skipped" : guarded == attempted ? "protected"
+                           : !polished ? "failed" : polished < attempted ? "partial"
+                           : reviewed ? "reviewed" : "applied";
+        if (!remembered.empty()) {
+            final_text = std::move(remembered);
+            status = "memory";
         }
 
         // Continuously learn from user's utterances in the background
@@ -588,11 +581,16 @@ int main(int argc, char** argv) {
         std::string body = "{\"language\":\"" + json_escape(lang)
                          + "\",\"text\":\"" + json_escape(final_text)
                          + "\",\"raw_text\":\"" + json_escape(raw_text) + "\""
+                         + ",\"polish_status\":\"" + status + "\""
                          + num_buf;
         res.set_content(body, "application/json");
     });
 
-    svr.listen(host, port);
+    bool ok;
+    {
+        ok = svr.listen(host, port);
+    }
     g_server = nullptr;
-    return 0;
+    if (!ok) std::cerr << "Cannot listen on " << host << ":" << port << std::endl;
+    return ok ? 0 : 1;
 }

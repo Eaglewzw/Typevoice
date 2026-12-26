@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="typevoice"
-PKG_VER="1.0.0"
+PKG_VER="1.1.0"
 ARCH="amd64"
 STAGE="${ROOT_DIR}/packaging/deb_stage/${PKG_NAME}_${PKG_VER}_${ARCH}"
 OUT_DIR="${ROOT_DIR}/dist"
@@ -29,10 +29,12 @@ ln -sf typevoice "${STAGE}/usr/bin/qwen3-typeless"
 
 # 2. Install pure C++ inference server, polisher server & GGML shared libraries
 install -m 0755 "${ROOT_DIR}/server_cpp/typevoice-server" "${STAGE}/usr/bin/typevoice-server"
-if [[ -f "${LLAMA_SERVER}" ]]; then
+if [[ -f "$LLAMA_SERVER" ]]; then
     install -m 0755 "${LLAMA_SERVER}" "${STAGE}/usr/bin/typevoice-polisher"
+else
+    echo "Missing llama.cpp server" >&2
+    exit 1
 fi
-cp -a "${ENGINE_BUILD}"/libqwen3-asr.so* "${STAGE}/usr/lib/${PKG_NAME}/"
 cp -a "${ENGINE_BUILD}"/libggml*.so* "${STAGE}/usr/lib/${PKG_NAME}/"
 
 # 3. Install app icon
@@ -41,91 +43,9 @@ if [[ -f "${ROOT_DIR}/assets/icon.png" ]]; then
     install -m 0644 "${ROOT_DIR}/assets/icon.png" "${STAGE}/usr/share/pixmaps/typevoice.png"
 fi
 
-# 4. Install zero-Python server launcher wrapper
-cat > "${STAGE}/usr/bin/qwen3-asr-server" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-# Single-instance lock: prevent duplicate 7GB VRAM allocations
-LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/typevoice-asr-server-${UID}.lock"
-exec 9>"${LOCK_FILE}"
-if ! flock -n 9; then
-    echo "[Typevoice] qwen3-asr-server 已在运行，跳过重复启动。" >&2
-    exit 0
-fi
-
-find_gguf_model() {
-    local candidates=(
-        "${QWEN3_ASR_MODEL:-}"
-        "${HOME}/.local/share/typevoice/models/qwen3-asr-1.7b-f16.gguf"
-        "/opt/typevoice/models/qwen3-asr-1.7b-f16.gguf"
-        "/home/verser/Python/Qwen3-ASR/models/qwen3-asr-1.7b-f16.gguf"
-    )
-    for c in "${candidates[@]}"; do
-        if [[ -n "${c}" && -f "${c}" ]]; then
-            echo "${c}"
-            return 0
-        fi
-    done
-    return 1
-}
-
-MODEL_FILE="$(find_gguf_model || true)"
-if [[ -z "${MODEL_FILE}" ]]; then
-    echo "[Typevoice] 未找到 GGUF 模型权重 (qwen3-asr-1.7b-f16.gguf)，请将模型放入 ~/.local/share/typevoice/models/ 或设置 QWEN3_ASR_MODEL" >&2
-    exit 1
-fi
-
-export LD_LIBRARY_PATH="/usr/lib/typevoice${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-export QWEN_USE_VRAM="${QWEN_USE_VRAM:-1}"
-exec /usr/bin/typevoice-server -m "${MODEL_FILE}" "$@"
-EOF
-chmod 0755 "${STAGE}/usr/bin/qwen3-asr-server"
-
-# 4b. Install pure C++ Qwen3-1.7B polisher launcher wrapper
-cat > "${STAGE}/usr/bin/qwen3-polisher-server" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-# Single-instance lock: prevent duplicate polisher instances
-LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/typevoice-polisher-${UID}.lock"
-exec 9>"${LOCK_FILE}"
-if ! flock -n 9; then
-    echo "[Typevoice Polisher] typevoice-polisher 已在运行，跳过重复启动。" >&2
-    exit 0
-fi
-
-find_polish_model() {
-    local candidates=(
-        "${TYPEVOICE_POLISH_MODEL:-}"
-        "${HOME}/.local/share/typevoice/models/Qwen3-1.7B-Q8_0.gguf"
-        "/opt/typevoice/models/Qwen3-1.7B-Q8_0.gguf"
-        "/home/verser/Python/Qwen3-ASR/models/Qwen3-1.7B-Q8_0.gguf"
-    )
-    for c in "${candidates[@]}"; do
-        if [[ -n "${c}" && -f "${c}" ]]; then
-            echo "${c}"
-            return 0
-        fi
-    done
-    return 1
-}
-
-MODEL_FILE="$(find_polish_model || true)"
-if [[ -z "${MODEL_FILE}" ]]; then
-    echo "[Typevoice Polisher] 未找到 Qwen3-1.7B-Q8_0.gguf，口语整理服务暂不启动。" >&2
-    exit 0
-fi
-
-exec /usr/bin/typevoice-polisher \
-    -m "${MODEL_FILE}" \
-    --host 127.0.0.1 \
-    --port 8001 \
-    -c 2048 \
-    --reasoning-budget 0 \
-    "$@"
-EOF
-chmod 0755 "${STAGE}/usr/bin/qwen3-polisher-server"
+# 4. Install model selection and launchers for system and per-user installations.
+install -m 0644 "$ROOT_DIR/packaging/model_env.sh" "$STAGE/usr/lib/typevoice/"
+install -m 0755 "$ROOT_DIR/packaging/qwen3-asr-server" "$ROOT_DIR/packaging/qwen3-polisher-server" "$STAGE/usr/bin/"
 
 # 5. Install one-step setup helper (pure C++, zero Python runtime!)
 cat > "${STAGE}/usr/bin/typevoice-setup" <<'EOF'
@@ -133,7 +53,7 @@ cat > "${STAGE}/usr/bin/typevoice-setup" <<'EOF'
 set -euo pipefail
 
 mkdir -p "${HOME}/.local/share/typevoice/models"
-echo "[Typevoice] 启用纯 C++ 语音识别、Qwen3-1.7B 口语整理与桌面听写服务..."
+echo "[Typevoice] 启用纯 C++ 语音识别、Qwen3-4B 口语整理与桌面听写服务..."
 systemctl --user daemon-reload
 systemctl --user disable qwen3-asr-server typevoice-polisher >/dev/null 2>&1 || true
 systemctl --user enable --now qwen3-typeless
@@ -153,6 +73,9 @@ language=
 polish=true
 restore_clipboard=true
 sound_cue=true
+sound_theme=
+pinned=false
+gpu=true
 EOF
 
 # 7. Desktop entry
@@ -183,7 +106,7 @@ EOF
 
 cat > "${STAGE}/usr/lib/systemd/user/typevoice-polisher.service" <<'EOF'
 [Unit]
-Description=Typevoice Local Pure C++ Qwen3-1.7B Text Polisher (llama.cpp)
+Description=Typevoice Local Pure C++ Qwen3-4B Text Polisher (llama.cpp)
 PartOf=qwen3-typeless.service
 After=default.target
 
@@ -198,7 +121,6 @@ cat > "${STAGE}/usr/lib/systemd/user/qwen3-typeless.service" <<'EOF'
 [Unit]
 Description=Typevoice Global Voice Dictation (X11)
 After=graphical-session.target
-Wants=qwen3-asr-server.service typevoice-polisher.service
 
 [Service]
 Type=simple
@@ -217,12 +139,12 @@ Version: ${PKG_VER}
 Section: sound
 Priority: optional
 Architecture: ${ARCH}
-Depends: libgtk-3-0, libx11-6, libxi6, libxtst6, libpulse0, libasound2, libcurl4
+Depends: libwebkit2gtk-4.1-0 (>= 2.40), libgtk-3-0, libx11-6, libxi6, libxtst6, libpulse0, libasound2, libcurl4
 Replaces: qwen3-typeless
 Conflicts: qwen3-typeless
 Maintainer: Eaglewzw <1460853569@qq.com>
 Description: Pure C++ local Linux voice dictation powered by Qwen3-ASR-1.7B
- 100% pure C++ X11 + GTK3 voice dictation app with GGML CUDA/CPU local
+ GTK3 and WebKitGTK voice dictation app with GGML CUDA/CPU local
  inference server (zero Python runtime), top-right system tray menu,
  searchable history, microphone switcher, and tactile audio cues.
 EOF
@@ -255,5 +177,6 @@ EOF
 chmod -R go-w "${STAGE}"
 chmod 0755 "${STAGE}/DEBIAN" "${STAGE}/DEBIAN/postinst"
 dpkg-deb --build --root-owner-group "${STAGE}" "${OUT_DEB}"
-rm -rf "${ROOT_DIR}/packaging/deb_stage"
+rm -rf "$STAGE"
+rmdir "$ROOT_DIR/packaging/deb_stage" 2>/dev/null || true
 echo "Built: ${OUT_DEB}"

@@ -1,4 +1,6 @@
 #include "typevoice_core.h"
+#include "../common/history_text.h"
+#include "../common/json_string.h"
 
 #include <X11/XKBlib.h>
 #include <X11/Xlib.h>
@@ -46,32 +48,6 @@ std::string to_lower(std::string s) {
     return s;
 }
 
-std::string sanitize_tsv_field(std::string s) {
-    for (char& c : s) {
-        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-    }
-    return s;
-}
-
-// U+2028 preserves visual line breaks without splitting a history.tsv row.
-std::string encode_history_text(const std::string& text) {
-    std::string field;
-    for (char c : text) {
-        if (c == '\n') field += "\u2028";
-        else field += (c == '\t' || c == '\r') ? ' ' : c;
-    }
-    return field;
-}
-
-std::string decode_history_text(std::string field) {
-    size_t pos = 0;
-    while ((pos = field.find("\u2028", pos)) != std::string::npos) {
-        field.replace(pos, sizeof("\u2028") - 1, 1, '\n');
-        ++pos;
-    }
-    return field;
-}
-
 std::string config_file_path() {
     const char* home = std::getenv("HOME");
     return home ? (std::string(home) + "/.config/qwen3-typeless/config") : "";
@@ -107,80 +83,6 @@ size_t curl_write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* out = static_cast<std::string*>(userdata);
     out->append(ptr, size * nmemb);
     return size * nmemb;
-}
-
-void append_utf8_codepoint(std::string& out, uint32_t cp) {
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp <= 0x10FFFF) {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
-std::string extract_json_string(const std::string& json, const std::string& key) {
-    const std::string key_pat = "\"" + key + "\"";
-    size_t pos = json.find(key_pat);
-    if (pos == std::string::npos) return "";
-    pos += key_pat.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    if (pos >= json.size() || json[pos] != ':') return "";
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    if (pos >= json.size() || json[pos] != '"') return "";
-    ++pos;
-
-    std::string result;
-    for (size_t i = pos; i < json.size(); ++i) {
-        char c = json[i];
-        if (c == '\\' && i + 1 < json.size()) {
-            char next = json[++i];
-            if (next == 'n') result.push_back('\n');
-            else if (next == 't') result.push_back('\t');
-            else if (next == 'r') result.push_back('\r');
-            else if (next == 'b') result.push_back('\b');
-            else if (next == 'f') result.push_back('\f');
-            else if (next == 'u' && i + 4 < json.size()) {
-                uint32_t cp = '?';
-                try {
-                    cp = static_cast<uint32_t>(std::stoul(json.substr(i + 1, 4), nullptr, 16));
-                } catch (...) {
-                    cp = '?';
-                }
-                i += 4;
-                // Handle UTF-16 surrogate pairs (\uD800-\uDBFF followed by \uDC00-\uDFFF)
-                if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < json.size() &&
-                    json[i + 1] == '\\' && json[i + 2] == 'u') {
-                    try {
-                        uint32_t low = static_cast<uint32_t>(std::stoul(json.substr(i + 3, 4), nullptr, 16));
-                        if (low >= 0xDC00 && low <= 0xDFFF) {
-                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-                            i += 6;
-                        }
-                    } catch (...) {
-                        // Keep high surrogate fallback
-                    }
-                }
-                append_utf8_codepoint(result, cp);
-            } else {
-                result.push_back(next);
-            }
-        } else if (c == '"') {
-            break;
-        } else {
-            result.push_back(c);
-        }
-    }
-    return result;
 }
 
 std::string extract_json_number(const std::string& json, const std::string& key) {
@@ -240,6 +142,10 @@ std::vector<KeyCode> resolve_hotkey_codes(Display* dpy, const std::string& hotke
     std::string hk = to_lower(hotkey);
     if (hk == "ralt" || hk == "right_alt") {
         syms = {XK_Alt_R, XK_ISO_Level3_Shift};
+    } else if (hk == "lalt") {
+        syms = {XK_Alt_L};
+    } else if (hk == "alt") {
+        syms = {XK_Alt_L, XK_Alt_R, XK_ISO_Level3_Shift};
     } else if (hk == "rctrl" || hk == "right_ctrl") {
         syms = {XK_Control_R};
     } else if (hk == "f9") {
@@ -342,6 +248,9 @@ void load_config_file(Config& cfg) {
         else if (k == "restore_clipboard") cfg.restore_clipboard = (v == "1" || v == "true");
         else if (k == "no_paste") cfg.no_paste = (v == "1" || v == "true");
         else if (k == "start_hidden") cfg.start_hidden = (v == "1" || v == "true");
+        else if (k == "sound_theme") cfg.sound_theme = v;
+        else if (k == "pinned") cfg.pinned = (v == "1" || v == "true");
+        else if (k == "gpu") cfg.gpu = (v == "1" || v == "true");
         else if (k == "sound_cue") cfg.sound_cue = (v == "1" || v == "true");
     }
 }
@@ -361,7 +270,11 @@ void save_config_file(const Config& cfg) {
       << "language=" << cfg.language << "\n"
       << "polish=" << (cfg.polish ? "true" : "false") << "\n"
       << "restore_clipboard=" << (cfg.restore_clipboard ? "true" : "false") << "\n"
+      << "start_hidden=" << (cfg.start_hidden ? "true" : "false") << "\n"
       << "no_paste=" << (cfg.no_paste ? "true" : "false") << "\n"
+      << "sound_theme=" << sanitize_tsv_field(cfg.sound_theme) << "\n"
+      << "pinned=" << (cfg.pinned ? "true" : "false") << "\n"
+      << "gpu=" << (cfg.gpu ? "true" : "false") << "\n"
       << "sound_cue=" << (cfg.sound_cue ? "true" : "false") << "\n";
 }
 
@@ -380,7 +293,7 @@ std::vector<HistoryEntry> load_history_file() {
 
         std::vector<size_t> tabs;
         size_t pos = 0;
-        while (tabs.size() < 6) {
+        while (tabs.size() < 7) {
             size_t t = line.find('\t', pos);
             if (t == std::string::npos) break;
             tabs.push_back(t);
@@ -396,7 +309,8 @@ std::vector<HistoryEntry> load_history_file() {
             e.language = line.substr(tabs[2] + 1, tabs[3] - tabs[2] - 1);
             e.latency_ms = line.substr(tabs[3] + 1, tabs[4] - tabs[3] - 1);
             e.text = decode_history_text(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1));
-            e.raw_text = decode_history_text(line.substr(tabs[5] + 1));
+            e.raw_text = decode_history_text(line.substr(tabs[5]+1, tabs.size() > 6 ? tabs[6]-tabs[5]-1 : std::string::npos));
+            if (tabs.size() > 6) e.polish_status = line.substr(tabs[6]+1);
             if (e.id.empty()) e.id = "entry-" + std::to_string(++legacy_idx);
             items.push_back(std::move(e));
         } else if (tabs.size() >= 5) {
@@ -425,36 +339,38 @@ std::vector<HistoryEntry> load_history_file() {
     return items;
 }
 
-void save_history_file(const std::vector<HistoryEntry>& entries) {
-    std::string path = history_file_path();
-    if (path.empty()) return;
-    ensure_parent_dir(path);
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) return;
-    for (const auto& e : entries) {
-        f << sanitize_tsv_field(e.id) << '\t'
-          << sanitize_tsv_field(e.date) << '\t'
-          << sanitize_tsv_field(e.timestamp) << '\t'
-          << sanitize_tsv_field(e.language) << '\t'
-          << sanitize_tsv_field(e.latency_ms) << '\t'
-          << encode_history_text(e.text) << '\t'
-          << encode_history_text(e.raw_text) << '\n';
-    }
-}
-
-void append_history_file(const HistoryEntry& entry) {
-    std::string path = history_file_path();
-    if (path.empty()) return;
-    ensure_parent_dir(path);
-    std::ofstream f(path, std::ios::app);
-    if (!f) return;
+static void write_history_row(std::ostream& f, const HistoryEntry& entry) {
     f << sanitize_tsv_field(entry.id) << '\t'
       << sanitize_tsv_field(entry.date) << '\t'
       << sanitize_tsv_field(entry.timestamp) << '\t'
       << sanitize_tsv_field(entry.language) << '\t'
       << sanitize_tsv_field(entry.latency_ms) << '\t'
       << encode_history_text(entry.text) << '\t'
-      << encode_history_text(entry.raw_text) << '\n';
+      << encode_history_text(entry.raw_text) << '\t'
+      << sanitize_tsv_field(entry.polish_status) << '\n';
+}
+
+bool save_history_file(const std::vector<HistoryEntry>& entries) {
+    auto path = history_file_path();
+    if (path.empty()) return false;
+    ensure_parent_dir(path);
+    auto temp = path + ".tmp";
+    std::ofstream f(temp, std::ios::trunc);
+    for (const auto& entry : entries) write_history_row(f, entry);
+    f.close();
+    if (f && rename(temp.c_str(), path.c_str()) == 0) return true;
+    unlink(temp.c_str());
+    return false;
+}
+
+bool append_history_file(const HistoryEntry& entry) {
+    auto path = history_file_path();
+    if (path.empty()) return false;
+    ensure_parent_dir(path);
+    std::ofstream f(path, std::ios::app);
+    write_history_row(f, entry);
+    f.close();
+    return bool(f);
 }
 
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path) {
@@ -584,7 +500,7 @@ std::vector<AudioDeviceInfo> list_audio_devices() {
 
 // --- HTTP ASR server communication ---
 
-bool check_server_health(const std::string& transcribe_url) {
+bool check_server_health(const std::string& transcribe_url, std::string* response) {
     std::string health_url = transcribe_url;
     size_t pos = health_url.rfind("/transcribe");
     if (pos != std::string::npos) {
@@ -602,8 +518,9 @@ bool check_server_health(const std::string& transcribe_url) {
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(curl);
+    if (response) *response = resp;
     return res == CURLE_OK && code == 200 &&
-           resp.find("\"model_loaded\":true") != std::string::npos;
+           (resp.find("\"model_loaded\":true") != std::string::npos || resp.find("\"status\":\"ok\"") != std::string::npos);
 }
 
 bool post_pcm_to_server(const Config& cfg,
@@ -612,7 +529,7 @@ bool post_pcm_to_server(const Config& cfg,
                         std::string& out_language,
                         std::string& out_latency_ms,
                         const std::string& active_app,
-                        std::string* out_raw_text) {
+                        std::string* out_raw_text, std::string* polish_status) {
     out_text.clear();
     out_language.clear();
     out_latency_ms.clear();
@@ -650,7 +567,7 @@ bool post_pcm_to_server(const Config& cfg,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE,
                      static_cast<long>(pcm.size() * sizeof(int16_t)));
     curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 300L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
 
@@ -672,11 +589,12 @@ bool post_pcm_to_server(const Config& cfg,
         return false;
     }
 
-    out_text = extract_json_string(response, "text");
-    out_language = extract_json_string(response, "language");
+    out_text = extract_json_string_field(response, "text");
+    out_language = extract_json_string_field(response, "language");
     out_latency_ms = extract_json_number(response, "elapsed_ms");
+    if (polish_status) *polish_status = extract_json_string_field(response, "polish_status");
     if (out_raw_text) {
-        *out_raw_text = extract_json_string(response, "raw_text");
+        *out_raw_text = extract_json_string_field(response, "raw_text");
     }
     return true;
 }
@@ -694,29 +612,12 @@ std::string replace_endpoint(const std::string& transcribe_url, const std::strin
     return url;
 }
 
-std::string json_escape_client(const std::string& input) {
-    std::string out;
-    out.reserve(input.size() + 16);
-    for (unsigned char c : input) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c >= 0x20) out += static_cast<char>(c);
-        }
-    }
-    return out;
-}
-
 void parse_persona_json(const std::string& resp, PersonaState& out) {
     out.auto_learn = (resp.find("\"auto_learn\":false") == std::string::npos);
-    out.keywords = extract_json_string(resp, "keywords");
-    out.auto_keywords = extract_json_string(resp, "auto_keywords");
-    out.style_profile = extract_json_string(resp, "style_profile");
-    out.app_rules = extract_json_string(resp, "app_rules");
+    out.keywords = extract_json_string_field(resp, "keywords");
+    out.auto_keywords = extract_json_string_field(resp, "auto_keywords");
+    out.style_profile = extract_json_string_field(resp, "style_profile");
+    out.app_rules = extract_json_string_field(resp, "app_rules");
     std::string cnt = extract_json_number(resp, "history_count");
     out.history_count = cnt.empty() ? 0 : std::atoi(cnt.c_str());
 }
@@ -747,9 +648,9 @@ bool update_persona(const std::string& transcribe_url, const PersonaState& in, P
     if (!curl) return false;
     std::string url = replace_endpoint(transcribe_url, "/persona");
     std::string payload = std::string("{\"auto_learn\":") + (in.auto_learn ? "true" : "false")
-                        + ",\"keywords\":\"" + json_escape_client(in.keywords)
-                        + "\",\"style_profile\":\"" + json_escape_client(in.style_profile)
-                        + "\",\"app_rules\":\"" + json_escape_client(in.app_rules) + "\"}";
+                        + ",\"keywords\":\"" + json_escape(in.keywords)
+                        + "\",\"style_profile\":\"" + json_escape(in.style_profile)
+                        + "\",\"app_rules\":\"" + json_escape(in.app_rules) + "\"}";
     std::string resp;
     struct curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -771,34 +672,13 @@ bool update_persona(const std::string& transcribe_url, const PersonaState& in, P
     return true;
 }
 
-bool trigger_persona_learn(const std::string& transcribe_url, PersonaState& out) {
-    CURL* curl = curl_easy_init();
-    if (!curl) return false;
-    std::string url = replace_endpoint(transcribe_url, "/persona/learn");
-    std::string resp;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "{}");
-    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
-    CURLcode res = curl_easy_perform(curl);
-    long code = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-    curl_easy_cleanup(curl);
-    if (res != CURLE_OK || code != 200) return false;
-    parse_persona_json(resp, out);
-    return resp.find("\"ok\":true") != std::string::npos;
-}
-
 bool repolish_text_on_server(const std::string& transcribe_url,
                              const std::string& input_text,
                              std::string& out_polished) {
     CURL* curl = curl_easy_init();
     if (!curl) return false;
     std::string url = replace_endpoint(transcribe_url, "/repolish");
-    std::string payload = std::string("{\"text\":\"") + json_escape_client(input_text) + "\"}";
+    std::string payload = std::string("{\"text\":\"") + json_escape(input_text) + "\"}";
     std::string resp;
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
@@ -809,7 +689,7 @@ bool repolish_text_on_server(const std::string& transcribe_url,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(payload.size()));
     curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 95L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
 
@@ -819,8 +699,8 @@ bool repolish_text_on_server(const std::string& transcribe_url,
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     if (res != CURLE_OK || code != 200) return false;
-    std::string cleaned = extract_json_string(resp, "text");
-    if (cleaned.empty()) return false;
+    std::string cleaned = extract_json_string_field(resp, "text");
+    if (cleaned.empty() || resp.find("\"polish_applied\":false") != std::string::npos) return false;
     out_polished = std::move(cleaned);
     return true;
 }
@@ -832,28 +712,28 @@ std::string append_correction_dataset(const std::string& raw_text,
     if (corrected_text.empty()) return "";
 
     std::string dir;
-    const char* project_root = "/home/verser/Python/Qwen3-ASR";
-    if (access(project_root, W_OK) == 0) {
-        dir = std::string(project_root) + "/data/corrections";
-    } else {
-        const char* home = std::getenv("HOME");
-        dir = home ? (std::string(home) + "/.local/share/typevoice/corrections")
-                   : "/tmp/typevoice_corrections";
-    }
+    const char* home = std::getenv("HOME");
+    if (const char* custom = std::getenv("TYPEVOICE_CORRECTIONS_DIR"); custom && *custom) {
+        dir = custom;
+    } else if (home) {
+        auto project = std::string(home) + "/Python/Qwen3-ASR";
+        dir = access(project.c_str(), W_OK) == 0 ? project + "/data/corrections"
+              : std::string(home) + "/.local/share/typevoice/corrections";
+    } else return "";
 
     std::string path = dir + "/corrections.jsonl";
     ensure_parent_dir(path);
 
     std::string src_input = raw_text.empty() ? polished_text : raw_text;
     std::string ts = current_date_str() + " " + current_time_str();
-    std::string line = std::string("{\"id\":\"") + json_escape_client(unique_entry_id())
-        + "\",\"timestamp\":\"" + json_escape_client(ts)
-        + "\",\"language\":\"" + json_escape_client(language)
-        + "\",\"raw_text\":\"" + json_escape_client(raw_text)
-        + "\",\"polished_text\":\"" + json_escape_client(polished_text)
-        + "\",\"corrected_text\":\"" + json_escape_client(corrected_text)
-        + "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape_client(src_input)
-        + "\"},{\"role\":\"assistant\",\"content\":\"" + json_escape_client(corrected_text)
+    std::string line = std::string("{\"id\":\"") + json_escape(unique_entry_id())
+        + "\",\"timestamp\":\"" + json_escape(ts)
+        + "\",\"language\":\"" + json_escape(language)
+        + "\",\"raw_text\":\"" + json_escape(raw_text)
+        + "\",\"polished_text\":\"" + json_escape(polished_text)
+        + "\",\"corrected_text\":\"" + json_escape(corrected_text)
+        + "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape(src_input)
+        + "\"},{\"role\":\"assistant\",\"content\":\"" + json_escape(corrected_text)
         + "\"}]}\n";
 
     std::ofstream f(path, std::ios::app);
@@ -919,18 +799,20 @@ void inject_paste_shortcut() {
 
 int acquire_single_instance_lock() {
     std::string path = lock_file_path();
-    int fd = open(path.c_str(), O_CREAT | O_RDWR, 0600);
+    int fd = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
         std::ifstream f(path);
         pid_t pid = 0;
         if (f >> pid && pid > 1) {
-            kill(pid, SIGUSR1);
+            int activation = 0;
+            f >> activation;
+            kill(pid, activation == SIGUSR2 ? SIGUSR2 : SIGUSR1);
         }
         close(fd);
         return -1;
     }
-    std::string pid_str = std::to_string(getpid()) + "\n";
+    std::string pid_str = std::to_string(getpid()) + " " + std::to_string(SIGUSR2) + "\n";
     if (ftruncate(fd, 0) == 0) {
         ssize_t ignored = write(fd, pid_str.c_str(), pid_str.size());
         (void)ignored;
@@ -956,66 +838,6 @@ bool AudioRecorder::start(const Config& cfg, std::atomic<float>* live_rms) {
     }
     thread_ = std::thread([this]() { run_loop(); });
     return true;
-}
-
-void play_sound_cue(SoundCue cue) {
-    std::thread([cue]() {
-        constexpr int sr = 44100;
-        const int total_ms = (cue == SoundCue::Cancel) ? 110 : 210;
-        std::vector<double> mix(static_cast<size_t>(sr * total_ms / 1000), 0.0);
-
-        // Glassy smartphone-style exponential-decay marimba/drop chime
-        auto add_pluck = [&](double freq_hz, int start_ms, int dur_ms, double gain, double decay_rate) {
-            int offset = sr * start_ms / 1000;
-            int n = sr * dur_ms / 1000;
-            int attack = sr * 4 / 1000;
-            for (int i = 0; i < n; ++i) {
-                size_t idx = static_cast<size_t>(offset + i);
-                if (idx >= mix.size()) break;
-                double t = static_cast<double>(i) / static_cast<double>(sr);
-                double env = std::exp(-t * decay_rate);
-                if (i < attack) {
-                    env *= static_cast<double>(i) / static_cast<double>(attack);
-                }
-                double w = 0.78 * std::sin(2.0 * 3.14159265358979323846 * freq_hz * t)
-                         + 0.16 * std::sin(4.0 * 3.14159265358979323846 * freq_hz * t) * std::exp(-t * 18.0)
-                         + 0.06 * std::sin(6.0 * 3.14159265358979323846 * freq_hz * t) * std::exp(-t * 30.0);
-                mix[idx] += w * env * gain;
-            }
-        };
-
-        if (cue == SoundCue::Start) {
-            // Crisp iOS/phone-like rising glassy two-note chime (A5 -> E6)
-            add_pluck(880.00, 0, 140, 0.24, 24.0);
-            add_pluck(1318.51, 48, 160, 0.22, 20.0);
-        } else if (cue == SoundCue::Stop) {
-            // Soft settling phone-like confirmation drop (C6 -> G5)
-            add_pluck(1046.50, 0, 120, 0.20, 26.0);
-            add_pluck(783.99, 45, 160, 0.22, 22.0);
-        } else {
-            // Short muted tap (E5)
-            add_pluck(659.25, 0, 100, 0.18, 34.0);
-        }
-
-        std::vector<int16_t> samples(mix.size());
-        for (size_t i = 0; i < mix.size(); ++i) {
-            double v = std::max(-0.95, std::min(0.95, mix[i])) * 32767.0;
-            samples[i] = static_cast<int16_t>(v);
-        }
-
-        pa_sample_spec ss{};
-        ss.format = PA_SAMPLE_S16LE;
-        ss.rate = sr;
-        ss.channels = 1;
-        int err = 0;
-        pa_simple* pa = pa_simple_new(
-            nullptr, "typevoice-cue", PA_STREAM_PLAYBACK, nullptr,
-            "cue", &ss, nullptr, nullptr, &err);
-        if (!pa) return;
-        pa_simple_write(pa, samples.data(), samples.size() * sizeof(int16_t), &err);
-        pa_simple_drain(pa, &err);
-        pa_simple_free(pa);
-    }).detach();
 }
 
 std::vector<int16_t> AudioRecorder::stop_and_take() {
@@ -1175,6 +997,7 @@ void GlobalHotkeyWatcher::thread_main() {
 
     using Clock = std::chrono::steady_clock;
     bool key_down = false;
+    bool chord = false;
     bool hands_free = false;
     auto last_press_time = Clock::time_point{};
     auto last_quick_release_time = Clock::time_point{};
@@ -1207,12 +1030,16 @@ void GlobalHotkeyWatcher::thread_main() {
 
         if (evtype == XI_RawKeyPress && kc == esc_code && recording) {
             hands_free = false;
+            key_down = false;
             if (cbs_.on_cancel_recording) cbs_.on_cancel_recording();
             continue;
         }
 
         bool is_target = std::find(target_codes.begin(), target_codes.end(), kc) != target_codes.end();
-        if (!is_target) continue;
+        if (!is_target) {
+            if (key_down && evtype == XI_RawKeyPress) chord = true;
+            continue;
+        }
 
         std::string mode = "toggle";
         if (cfg_ && cfg_mtx_) {
@@ -1224,18 +1051,13 @@ void GlobalHotkeyWatcher::thread_main() {
         if (mode == "toggle") {
             if (evtype == XI_RawKeyPress && !key_down) {
                 key_down = true;
-                if (!recording) {
-                    if (cbs_.on_start_recording) {
-                        cbs_.on_start_recording(UiState::RecordingHandsFree);
-                    }
-                } else {
-                    if (cbs_.on_stop_recording) {
-                        cbs_.on_stop_recording();
-                    }
-                }
+                chord = false;
             } else if (evtype == XI_RawKeyRelease && key_down) {
                 if (is_any_keycode_physically_down(dpy, target_codes)) continue;
                 key_down = false;
+                if (chord) continue;
+                if (!recording && cbs_.on_start_recording) cbs_.on_start_recording(UiState::RecordingHandsFree);
+                else if (recording && cbs_.on_stop_recording) cbs_.on_stop_recording();
             }
         } else {
             // PTT + double-tap hands-free mode
@@ -1264,7 +1086,7 @@ void GlobalHotkeyWatcher::thread_main() {
             } else if (evtype == XI_RawKeyRelease && key_down) {
                 if (is_any_keycode_physically_down(dpy, target_codes)) continue;
                 key_down = false;
-                if (!hands_free && recording) {
+                if (!hands_free) {
                     auto held_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         now - last_press_time).count();
                     if (held_ms < 260) {
