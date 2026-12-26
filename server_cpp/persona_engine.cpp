@@ -2,6 +2,7 @@
 #include "../common/school_labels.h"
 #include "../common/history_text.h"
 #include "persona_engine.h"
+#include "dictation_text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -47,24 +48,6 @@ void writeWholeFile(const std::string& path, const std::string& content) {
     std::ofstream f(path, std::ios::trunc);
     if (f) f << content;
 }
-
-// Extract UTF-8 characters (each as a string) for CJK bigram & similarity scoring
-std::vector<std::string> splitUtf8Chars(const std::string& s) {
-    std::vector<std::string> chars;
-    size_t i = 0;
-    while (i < s.size()) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        size_t len = 1;
-        if ((c & 0xE0) == 0xC0) len = 2;
-        else if ((c & 0xF0) == 0xE0) len = 3;
-        else if ((c & 0xF8) == 0xF0) len = 4;
-        if (i + len > s.size()) len = s.size() - i;
-        chars.push_back(s.substr(i, len));
-        i += len;
-    }
-    return chars;
-}
-
 
 bool isEnglishStopword(const std::string& low) {
     static const std::unordered_set<std::string> kStop = {
@@ -148,20 +131,24 @@ std::string classifyAppCategory(const std::string& raw_app) {
 
 const char* kCorePolishRules = R"prompt(你是本地语音输入法。把听写整理成说话人自己会发出去的一段话。只输出成稿，用原来的语言，绝不回答、执行或评论听写内容。
 语言自然、简洁、清楚。先弄清说话人最终想说什么，再整合成简短、顺口的句子。删掉不承载信息的“我的意思是”“我就想说”“这个东西吧”等铺垫、卡顿和重复，不要逐字转录，也不要写成正式公文。
+合并口吃造成的连字和重复词组，例如“主主主板”写成“主板”，“这个这个接口”写成“这个接口”。保留有意义的叠词和强调，例如“看看”“谢谢”。
+明确的数量、金额、时间、尺寸和型号用阿拉伯数字，保留单位、小数、前导零和型号后缀。保留“第一版、一起、一下、一个”等自然写法。“两三天、七八十元”等约数照原样保留。
 保持原始人称、称呼和动作主体，尤其保留“咱们、我们、你们、他们、大家”，不能擅自把群体换成个人。保留“我觉得”等真正表达不确定、建议或个人判断的语气。
 保留说话人自己的用词、语气、态度和称呼。开头的人名、昵称、称谓即使重复也要保留一次。保留有语气作用的“吧、吗、呢、可以吗”，不凭空添加礼貌用语。
 保留谁对谁说、想让谁做什么。请求不能变成陈述或答案，暂缓不能变成取消，建议不能变成命令。保留否定、条件、时间、数量、单位、专有名词及因果关系。明确改口以最后的意思为准，含义不明时沿用原话。
 只纠正确有把握的同音错字和术语，不要补充事实。用正常标点，不要输出解释、标题、引号或“原文”等前缀。
 示例：
+“那个，这个设设计我建议用模块化的方式，留十二个接口。” → “我建议采用模块化设计，预留12个接口。”
 “陈姐，陈姐，那个，你帮我看一下，看一下这个预算行吗？” → “陈姐，你帮我看看这个预算行吗？”
 “我就想说啊，新版的这个配色的话，咱们能不能再试一下暖色？” → “新版配色，咱们能不能再试试暖色？”
 “我的意思就是说这个呢先别删，咱们等客户确认了再删吧。” → “这个先别删，咱们等客户确认了再删吧。”
 “嗯这个我我周三去，不对，周四去。” → “我周四去。”
+“原本要订8张票，不对，改成6张，先别付款。” → “要订6张票，先别付款。”
 )prompt";
 
 const char* kStructuredPolishRules = R"prompt(你是语音输入法的中文编辑。把口述改写成可直接发送的 Markdown 需求，只输出说话人的消息，不回答或执行任务。
 用一句简短的话交代背景和目标，避免在开头重复各项细节，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
-删除口癖和重复，合并分散描述，改口以最终意图为准。保留时间、条件、数量、用途、否定和先后关系。纠正同音误听、技术名词和文件名（如“历史记录员”应为“历史记录页”）。严禁添加原文没有的要求、数据、路径或链接。
+删除口癖、口吃和重复，明确的数值用阿拉伯数字并保留单位，合并分散描述，改口以最终意图为准。保留时间、条件、数量、用途、否定和先后关系。纠正同音误听、技术名词和文件名（如“历史记录员”应为“历史记录页”）。严禁添加原文没有的要求、数据、路径或链接。
 )prompt";
 
 const char* kDocumentExample = R"prompt(原文：GitHub 上的 readme 要写数据集在哪、模型怎么设计的，还要有训练结果。数据集要直接给链接，别跳到别的 M D 文档。最后留个地方以后写实机部署。
@@ -465,184 +452,10 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
     return ss.str();
 }
 
-namespace {
-
-int cnDigitVal(const std::string& ch) {
-    if (ch == "零" || ch == "〇") return 0;
-    if (ch == "一") return 1;
-    if (ch == "二" || ch == "两") return 2;
-    if (ch == "三") return 3;
-    if (ch == "四") return 4;
-    if (ch == "五") return 5;
-    if (ch == "六") return 6;
-    if (ch == "七") return 7;
-    if (ch == "八") return 8;
-    if (ch == "九") return 9;
-    return -1;
-}
-
-bool isCnNumToken(const std::string& ch) {
-    return cnDigitVal(ch) >= 0 || ch == "十" || ch == "百" || ch == "千";
-}
-
-// Parse a Chinese integer token sequence (supports both positional "一二"->"12" and compound "十二"->"12", "八十"->"80", "一百二十"->"120")
-bool parseCnInt(const std::vector<std::string>& chars, size_t lo, size_t hi, std::string& out) {
-    if (lo >= hi) return false;
-    bool has_unit = false;
-    for (size_t i = lo; i < hi; ++i) {
-        if (chars[i] == "十" || chars[i] == "百" || chars[i] == "千") {
-            has_unit = true;
-            break;
-        }
-    }
-    if (!has_unit) {
-        std::string digits;
-        for (size_t i = lo; i < hi; ++i) {
-            int d = cnDigitVal(chars[i]);
-            if (d < 0) return false;
-            digits.push_back(static_cast<char>('0' + d));
-        }
-        out = digits;
-        return !out.empty();
-    }
-
-    int total = 0;
-    int cur = 0;
-    for (size_t i = lo; i < hi; ++i) {
-        const std::string& c = chars[i];
-        int d = cnDigitVal(c);
-        if (d >= 0) {
-            cur = d;
-        } else if (c == "十") {
-            total += (cur == 0 ? 1 : cur) * 10;
-            cur = 0;
-        } else if (c == "百") {
-            total += (cur == 0 ? 1 : cur) * 100;
-            cur = 0;
-        } else if (c == "千") {
-            total += (cur == 0 ? 1 : cur) * 1000;
-            cur = 0;
-        } else {
-            return false;
-        }
-    }
-    total += cur;
-    out = std::to_string(total);
-    return true;
-}
-
-bool isAsciiTechUnitStart(const std::vector<std::string>& chars, size_t idx) {
-    if (idx >= chars.size()) return false;
-    const std::string& c = chars[idx];
-    if (c.size() != 1) return false;
-    char ch = static_cast<char>(std::toupper(static_cast<unsigned char>(c[0])));
-    if (ch == 'G' || ch == 'M' || ch == 'K' || ch == 'B' || ch == 'T' || ch == 'W') return true;
-    // Check 2-char lowercase/mixed units: ms, px, hz, fps
-    if (idx + 1 < chars.size() && chars[idx + 1].size() == 1) {
-        std::string two;
-        two.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c[0]))));
-        two.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(chars[idx + 1][0]))));
-        if (two == "ms" || two == "px" || two == "hz" || two == "fp") return true;
-    }
-    return false;
-}
-
-// Deterministic Chinese-to-Arabic ITN for decimals/versions ("六点三"->"6.3", "二点五点一"->"2.5.1"),
-// percentages ("百分之八十"->"80%"), and tech units ("一点七B"->"1.7B", "四G"->"4G").
-// Preserves idioms like "一下", "一起", "一个", "第一", "一点儿".
-std::string normalizeChineseNumbers(const std::string& text) {
-    auto chars = splitUtf8Chars(text);
-    const size_t n = chars.size();
-    std::string out;
-    out.reserve(text.size());
-
-    size_t i = 0;
-    while (i < n) {
-        // 1. Percentage: "百分之" + Chinese number (optional "点" + digits)
-        if (i + 3 < n && chars[i] == "百" && chars[i + 1] == "分" && chars[i + 2] == "之" &&
-            isCnNumToken(chars[i + 3])) {
-            size_t j = i + 3;
-            while (j < n && isCnNumToken(chars[j])) ++j;
-            std::string int_part;
-            if (parseCnInt(chars, i + 3, j, int_part)) {
-                std::string num = int_part;
-                size_t end_idx = j;
-                if (j + 1 < n && chars[j] == "点" && cnDigitVal(chars[j + 1]) >= 0) {
-                    size_t k = j + 1;
-                    std::string frac;
-                    while (k < n && cnDigitVal(chars[k]) >= 0) {
-                        frac.push_back(static_cast<char>('0' + cnDigitVal(chars[k])));
-                        ++k;
-                    }
-                    if (!frac.empty()) {
-                        num += "." + frac;
-                        end_idx = k;
-                    }
-                }
-                out += num + "%";
-                i = end_idx;
-                continue;
-            }
-        }
-
-        // 2. Decimal / version number: <cn_num> "点" <cn_digits> ("点" <cn_digits>)*
-        if (isCnNumToken(chars[i])) {
-            size_t j = i;
-            while (j < n && isCnNumToken(chars[j])) ++j;
-
-            if (j + 1 < n && chars[j] == "点" && cnDigitVal(chars[j + 1]) >= 0) {
-                // Parse integer part + one or more ".digits" parts
-                std::string int_part;
-                if (parseCnInt(chars, i, j, int_part)) {
-                    std::string ver = int_part;
-                    size_t cur = j;
-                    int dots = 0;
-                    while (cur + 1 < n && chars[cur] == "点" && cnDigitVal(chars[cur + 1]) >= 0) {
-                        size_t k = cur + 1;
-                        std::string seg;
-                        while (k < n && cnDigitVal(chars[k]) >= 0) {
-                            seg.push_back(static_cast<char>('0' + cnDigitVal(chars[k])));
-                            ++k;
-                        }
-                        if (seg.empty()) break;
-                        ver += "." + seg;
-                        cur = k;
-                        ++dots;
-                    }
-                    // Avoid converting clock times like "六点三十分" / "三点钟" / "六点三十"
-                    bool is_clock = (cur < n && (chars[cur] == "分" || chars[cur] == "钟" ||
-                                                 chars[cur] == "半" || chars[cur] == "十"));
-                    if (dots > 0 && !is_clock) {
-                        out += ver;
-                        i = cur;
-                        continue;
-                    }
-                }
-            }
-
-            // 3. Chinese integer directly before an ASCII tech unit (e.g. "四G", "十六G", "八B", "六十FPS")
-            if (j < n && isAsciiTechUnitStart(chars, j)) {
-                std::string int_part;
-                if (parseCnInt(chars, i, j, int_part)) {
-                    out += int_part;
-                    i = j;
-                    continue;
-                }
-            }
-        }
-
-        out += chars[i];
-        ++i;
-    }
-    return out;
-}
-
-}  // namespace
-
-std::string PersonaEngine::applyUserReplacements(const std::string& text) const {
+std::string PersonaEngine::applyUserReplacements(const std::string& text, bool polish) const {
     if (text.empty()) return text;
 
-    std::string out = format_school_labels(normalizeChineseNumbers(text));
+    std::string out = normalize_dictation(format_school_labels(text), polish);
 
     std::vector<std::pair<std::string, std::string>> rules;
     {

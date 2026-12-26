@@ -8,7 +8,7 @@ LDFLAGS := -L$(BUILD_DIR) -Wl,-rpath,'$$ORIGIN/../engine/qwen3-asr.cpp/build' -W
 LIBS := -lggml -lggml-base -lggml-cpu -lpthread
 
 TARGET := typevoice-server
-OBJS := $(addprefix .build/,typevoice_server.o persona_engine.o encoder_loader.o decoder_loader.o fast_asr.o audio_encoder.o mel_spectrogram.o)
+OBJS := $(addprefix .build/,typevoice_server.o persona_engine.o dictation_text.o encoder_loader.o decoder_loader.o fast_asr.o audio_encoder.o mel_spectrogram.o)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
@@ -31,6 +31,8 @@ vpath %.cpp . .build $(SRC)
 test: $(TARGET) | .build
 	$(CXX) -std=c++20 -I../common ../tests/semantic_tests.cpp -o .build/semantic-tests
 	$(CXX) -std=c++20 -I../common ../tests/correction_tests.cpp -o .build/correction-tests
+	$(CXX) -std=c++20 -I. -I../common ../tests/dictation_tests.cpp .build/persona_engine.o .build/dictation_text.o -lpthread -o .build/dictation-tests
+	.build/dictation-tests
 	.build/semantic-tests
 	.build/correction-tests
 	./$(TARGET) --help

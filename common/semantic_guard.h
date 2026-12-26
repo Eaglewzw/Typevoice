@@ -81,6 +81,9 @@ inline bool request_lost(View raw, View edited) {
         if (raw.find(who) != View::npos && edited.find(who) == View::npos) return true;
     if (has(raw, {"先别", "先不要", "暂时不", "暂时先不", "暂不", "暂时先别"}) &&
         !has(edited, {"先", "暂", "稍后", "等到", "以后再", "之后再"})) return true;
+    // The homophones 再 (next) and 在 (in progress / at) change a timed request.
+    if (has(raw, {"后再"}) && !has(raw, {"后在"}) && has(edited, {"后在"}) &&
+        !has(edited, {"后再"})) return true;
     // Asking how much was spent and asking how much remains are different.
     auto usage = [](View s) { return has(s, {"用了","用掉","用去","已用","消耗","花了","花掉","支出","使用了","用量"}); };
     auto remaining = [](View s) { return has(s, {"剩余","还剩","剩下","剩多少","还余","还剩下"}); };
@@ -130,6 +133,19 @@ inline bool reversed_steps(View raw, View edited) {
 inline bool digit(char c) { return c >= '0' && c <= '9'; }
 inline bool letter(char c) { return c >= 'a' && c <= 'z'; }
 
+// “两三天” and “七八十元” name ranges. “一千五” is shorthand, not 1005.
+// Preserve the original token in both the formatter and the fact check.
+inline bool ambiguous_number(View raw) {
+    auto nonzero = [](View ch) {
+        return ch.size() == 3 && View("一二两三四五六七八九").find(ch) != View::npos;
+    };
+    if (raw.size() < 6) return false;
+    if (raw.size() >= 9 && !prefix(raw.substr(raw.size() - 6), {"百","千","万"}).empty() &&
+        nonzero(raw.substr(raw.size() - 3))) return true;
+    return nonzero(raw.substr(0, 3)) && nonzero(raw.substr(3, 3)) &&
+           (raw.size() == 6 || has(raw, {"十","百","千","万","两"}));
+}
+
 // Read digit strings (including phone numbers) without a fixed numeric limit.
 // Only place-value notation uses arithmetic, bounded to ordinary Chinese counts.
 inline std::string number(View& s) {
@@ -140,11 +156,12 @@ inline std::string number(View& s) {
         constexpr View numerals = "零一二三四五六七八九";
         auto p = numerals.find(ch);
         if (digit(s.front())) digits += s.front();
+        else if (ch == "幺") digits += '1';
         else if (ch == "两") digits += '2';
         else if (ch == "〇") digits += '0';
         else if (p != View::npos) digits += char('0' + p / 3);
         else {
-            if (s.starts_with("千克") || s.starts_with("千米")) break;
+            if (s.starts_with("千克") || s.starts_with("千米") || s.starts_with("千瓦")) break;
             unsigned unit = ch == "十" ? 10u : ch == "百" ? 100u : ch == "千" ? 1000u : ch == "万" ? 10000u : 0u;
             if (!unit || (unit > 10 && digits.empty() && !group) || digits.size() > 8) break;
             unsigned long long n = digits.empty() && !group ? 1 : 0;
@@ -186,6 +203,19 @@ struct Facts {
 
 inline View unit_after(View s) {
     while (s.starts_with(' ')) s.remove_prefix(1);
+    // Keep engineering values tied to their units. A short ASCII abbreviation
+    // must end at a word boundary ("5 versions" is not a voltage).
+    if (auto unit = prefix(s, {"mah","ma","kw","gb","mb","tb","kb","mm","cm","hz","v","w","a"});
+        !unit.empty() && (unit.size() == s.size() || !letter(s[unit.size()]))) return unit;
+    if (s.starts_with("毫安时")) return "mah";
+    if (s.starts_with("毫安")) return "ma";
+    if (s.starts_with("千瓦")) return "kw";
+    if (s.starts_with("伏")) return "v";
+    if (s.starts_with("瓦")) return "w";
+    if (s.starts_with("安培") || s.starts_with("安")) return "a";
+    if (s.starts_with("毫米")) return "mm";
+    if (s.starts_with("厘米")) return "cm";
+    if (s.starts_with("赫兹")) return "hz";
     if (!prefix(s, {"小时","个小时","hours","hour"}).empty()) return "h";
     if (!prefix(s, {"分钟","minutes","minute"}).empty()) return "min";
     if (!prefix(s, {"毫秒","milliseconds"}).empty()) return "ms";
@@ -194,7 +224,7 @@ inline View unit_after(View s) {
     if (!prefix(s, {"公里","千米","km"}).empty()) return "km";
     if (!prefix(s, {"美元","dollars","usd"}).empty()) return "usd";
     if (!prefix(s, {"块钱","元","人民币","块"}).empty()) return "元";
-    return prefix(s, {"克","米","斤","毫升","升","厘米","毫米"});
+    return prefix(s, {"克","米","斤","毫升","升","英寸"});
 }
 
 // Spoken list markers can become Markdown numbering. Keep quantities and
@@ -220,17 +250,21 @@ inline Facts facts(View s, bool structured = false) {
     while (!s.empty()) {
         if (structured) {
             auto skip = list_marker(s, enumerated);
-            if (skip.empty()) skip = prefix(s, {"一个个","一个","一段话","一段文字","一遍","一把"});
+            if (skip.empty()) skip = prefix(s, {"一个个","一个","同一段","一段话","一段文字","一遍","一把"});
             if (!skip.empty() && !s.starts_with("一个小时") && !s.starts_with("一个月")) {
                 s.remove_prefix(skip.size());
                 continue;
             }
         }
+        auto start = s;
         auto token = first_char(s);
         if (letter(s.front())) {
             size_t n = 1;
             while (n < s.size() && (letter(s[n]) || s[n] == '\'')) ++n;
             token = s.substr(0, n);
+        } else if (s.starts_with("十分") && !prefix(s.substr(View("十分").size()),
+                   {"满意","重要","明显","感谢","有用","喜欢","清楚","方便","困难","必要","抱歉","高兴","期待"}).empty()) {
+            token = "十分";  // Degree adverb, not a score or clock reading.
         } else if (auto w = prefix(s, {"百分之","未达","未能","一方面","一下","一起","一直","一点儿","一样","一定","一会","一些","一致","一般","统一","唯一",
                                         "禁止","无需","不错","不过","不但","不仅","不管","不论","不好意思","差不多","特别","区别","分别","个别","识别","级别","类别","告别",
                                         "如果","要是","假如","只要","只有","除非","否则","暂缓","推迟","延期","暂停","稍后","取消",
@@ -238,6 +272,8 @@ inline Facts facts(View s, bool structured = false) {
                                         "下周","本周","这周","上周","星期","礼拜","下月","本月","下个月","小时","分钟","公斤","千克"});
                    !w.empty()) token = w;
         else if (auto n = number(s); !n.empty()) {
+            auto spoken = start.substr(0, start.size() - s.size());
+            if (ambiguous_number(spoken)) n = spoken;
             // Markdown list indices are formatting, not dictated quantities.
             if (line_start && n != "985" && n != "211" && !prefix(s, {". ",") ","、"}).empty()) {
                 line_start = false;
@@ -245,7 +281,10 @@ inline Facts facts(View s, bool structured = false) {
             }
             line_start = false;
             if (n == "00" && after_colon) { after_colon = false; continue; }
-            after_colon = false;
+            // Only clock/calendar fields can safely lose a leading zero.
+            if (n.size() == 2 && n.front() == '0' &&
+                (after_colon || !prefix(s, {"点",":","：","时","分","秒","月","日","号"}).empty()))
+                n.erase(0, 1);
             if (!values.empty() && (values.back() == "pm" || values.back() == "am") &&
                 n.size() <= 2 && !prefix(s, {"点",":","：","时"}).empty()) {
                 auto hour = std::stoi(n);
@@ -254,14 +293,14 @@ inline Facts facts(View s, bool structured = false) {
                     values.pop_back();
                 }
             }
-            if (n.size() == 2 && n.front() == '0') n.erase(0, 1);
             n += unit_after(s);
             values.push_back(n);
+            after_colon = s.starts_with(":") || s.starts_with("：");
             if (s.starts_with("点半")) values.emplace_back("30");
             continue;
         }
         s.remove_prefix(token.size());
-        after_colon = token == ":" || token == "：";
+        after_colon = after_colon && (token == ":" || token == "：");
         if (token == "\n") line_start = true;
         else if (token != " " && token != "\t") line_start = false;
 

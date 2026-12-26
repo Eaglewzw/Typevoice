@@ -128,6 +128,8 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
     if (structured) {
         // Only disambiguate this ASR homophone in a UI correction request.
         if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
+            if (input.find("润色") != std::string::npos)
+                sys_prompt += "保留原文中的功能名和操作对象，不要混淆用户手动纠错与模型自动润色。";
             size_t pos = 0;
             while ((pos = input.find("历史记录员", pos)) != std::string::npos) {
                 input.replace(pos, sizeof("历史记录员") - 1, "历史记录页");
@@ -148,8 +150,9 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         // Keep the original if the review still changes important details.
         const std::string review = structured ? structured_review : "你是听写校对员。严格保留原意，只做最少的口语整理。"
             "保留开头的称呼一次、请求的动作、疑问和语气。不要改换人称，保留原有的咱们、我们、你们等主语。保留时间、数字、条件、否定、暂缓和先后关系。"
-            "去除无意义的填充词和结巴，若明确改口只采用最后的内容。"
-            "禁止回答、扩写或概括。仅输出原语言成稿。";
+            "去除无意义的填充词和口吃重复，明确的数值用阿拉伯数字，保留约数原文。若明确改口，只保留最后的数值及对应的单位和对象，删去被纠正的内容。"
+            "禁止回答、扩写或概括。仅输出原语言成稿。"
+            "例如“原本计划买2台电脑，不对，改成4台，先不要付款。”写成“计划买4台电脑，先不要付款。”";
         auto retry = typevoice::collapse_address(
             call_local_llm(polish_host, polish_port, review, input + " /no_think", limit, true));
         if (!acceptable(retry) || typevoice::semantic_risk(source, retry, structured)) {
@@ -539,8 +542,9 @@ int main(int argc, char** argv) {
 
         // Only replay a user-approved edit on a full transcript match, never
         // on one matching fragment of a different, longer utterance.
+        const bool polish = do_polish && polish_port > 0;
         std::string remembered;
-        if (do_polish && polish_port > 0 && !raw_text.empty()) {
+        if (polish && !raw_text.empty()) {
             remembered = typevoice::exact_correction(raw_text);
             if (!remembered.empty()) pieces.clear();
             else if (pieces.size() > 1 && raw_text.size() <= 3600) pieces = {raw_text};
@@ -548,8 +552,8 @@ int main(int argc, char** argv) {
         std::string final_text;
         size_t polished = 0, attempted = 0, guarded = 0, reviewed = 0;
         for (const auto& piece : pieces) {
-            std::string text = persona.applyUserReplacements(piece);
-            if (do_polish && polish_port > 0 && text.size() >= 4) {
+            std::string text = persona.applyUserReplacements(piece, polish);
+            if (polish && text.size() >= 4) {
                 ++attempted;
                 Polish outcome{};
                 text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app, outcome);
@@ -557,7 +561,7 @@ int main(int argc, char** argv) {
                 if (outcome == Polish::Reviewed) ++reviewed;
                 if (outcome == Polish::Applied || outcome == Polish::Reviewed) ++polished;
             }
-            append_chunk_text(final_text, persona.applyUserReplacements(text));
+            append_chunk_text(final_text, persona.applyUserReplacements(text, polish));
         }
 
         const char* status = !attempted ? "skipped" : guarded == attempted ? "protected"
