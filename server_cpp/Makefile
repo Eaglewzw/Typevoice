@@ -11,7 +11,7 @@ TARGET := typevoice-server
 
 all: $(TARGET)
 
-$(TARGET): typevoice_server.cpp persona_engine.cpp persona_engine.h
+$(TARGET): typevoice_server.cpp persona_engine.cpp persona_engine.h ../common/json_string.h
 	$(CXX) $(CXXFLAGS) $(INCLUDES) typevoice_server.cpp persona_engine.cpp -o $@ $(LDFLAGS) $(LIBS)
 
 clean:

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -33,7 +34,7 @@ public:
 
     PersonaEngine();
 
-    // Load history.tsv + persona files from ~/.local/share/typevoice/
+    // Load history.tsv + persona files from the per-user data directory
     void load();
 
     // Build personalized polishing system prompt for the current raw ASR utterance + active app
@@ -61,8 +62,8 @@ public:
                             bool update_app_rules = false);
 
 private:
-    std::string personaDir() const;
-    std::string historyPath() const;
+    std::filesystem::path personaDir() const;
+    std::filesystem::path historyPath() const;
     void saveLocked() const;
     void loadHistoryLocked();
     void mineKeywordsFromTextLocked(const std::string& text);

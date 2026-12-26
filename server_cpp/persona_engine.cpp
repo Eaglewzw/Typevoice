@@ -1,4 +1,7 @@
 #include "persona_engine.h"
+#ifdef _WIN32
+#include "../windows/data_path.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -32,7 +35,7 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
-std::string readWholeFile(const std::string& path) {
+std::string readWholeFile(const fs::path& path) {
     std::ifstream f(path);
     if (!f) return "";
     std::ostringstream ss;
@@ -40,7 +43,7 @@ std::string readWholeFile(const std::string& path) {
     return trimStr(ss.str());
 }
 
-void writeWholeFile(const std::string& path, const std::string& content) {
+void writeWholeFile(const fs::path& path, const std::string& content) {
     std::ofstream f(path, std::ios::trunc);
     if (f) f << content;
 }
@@ -245,30 +248,38 @@ bool isStructuredRequest(const std::string& text) {
 
 PersonaEngine::PersonaEngine() = default;
 
-std::string PersonaEngine::personaDir() const {
+fs::path PersonaEngine::personaDir() const {
+#ifdef _WIN32
+    return data_directory() / "persona";
+#else
     const char* home = std::getenv("HOME");
     return home ? (std::string(home) + "/.local/share/typevoice/persona") : "/tmp/typevoice_persona";
+#endif
 }
 
-std::string PersonaEngine::historyPath() const {
+fs::path PersonaEngine::historyPath() const {
+#ifdef _WIN32
+    return data_directory() / "history.tsv";
+#else
     const char* home = std::getenv("HOME");
     return home ? (std::string(home) + "/.local/share/typevoice/history.tsv") : "";
+#endif
 }
 
 void PersonaEngine::load() {
     std::lock_guard<std::mutex> lk(mtx_);
-    std::string dir = personaDir();
+    auto dir = personaDir();
     std::error_code ec;
     fs::create_directories(dir, ec);
 
-    user_keywords_ = readWholeFile(dir + "/keywords.txt");
-    style_profile_ = readWholeFile(dir + "/style_profile.txt");
-    app_rules_ = readWholeFile(dir + "/app_rules.txt");
+    user_keywords_ = readWholeFile(dir / "keywords.txt");
+    style_profile_ = readWholeFile(dir / "style_profile.txt");
+    app_rules_ = readWholeFile(dir / "app_rules.txt");
     if (app_rules_.empty()) {
         app_rules_ = kDefaultAppRules;
-        writeWholeFile(dir + "/app_rules.txt", app_rules_);
+        writeWholeFile(dir / "app_rules.txt", app_rules_);
     }
-    std::string meta = readWholeFile(dir + "/meta.conf");
+    std::string meta = readWholeFile(dir / "meta.conf");
     if (!meta.empty()) {
         std::istringstream iss(meta);
         std::string line;
@@ -282,7 +293,7 @@ void PersonaEngine::load() {
         }
     }
 
-    std::string learned_kw = readWholeFile(dir + "/auto_keywords.txt");
+    std::string learned_kw = readWholeFile(dir / "auto_keywords.txt");
     llm_learned_keywords_ = splitKeywordsList(learned_kw);
 
     loadHistoryLocked();
@@ -297,7 +308,7 @@ void PersonaEngine::loadHistoryLocked() {
     history_texts_.clear();
     term_counts_.clear();
 
-    std::string hpath = historyPath();
+    auto hpath = historyPath();
     if (hpath.empty()) return;
     std::ifstream f(hpath);
     if (!f) return;
@@ -758,25 +769,25 @@ std::string PersonaEngine::applyUserReplacements(const std::string& text) const 
 }
 
 void PersonaEngine::saveLocked() const {
-    std::string dir = personaDir();
+    auto dir = personaDir();
     std::error_code ec;
     fs::create_directories(dir, ec);
 
-    writeWholeFile(dir + "/keywords.txt", user_keywords_);
-    writeWholeFile(dir + "/style_profile.txt", style_profile_);
-    writeWholeFile(dir + "/app_rules.txt", app_rules_);
+    writeWholeFile(dir / "keywords.txt", user_keywords_);
+    writeWholeFile(dir / "style_profile.txt", style_profile_);
+    writeWholeFile(dir / "app_rules.txt", app_rules_);
 
     std::string auto_kw_str;
     for (size_t i = 0; i < llm_learned_keywords_.size(); ++i) {
         if (i > 0) auto_kw_str += ", ";
         auto_kw_str += llm_learned_keywords_[i];
     }
-    writeWholeFile(dir + "/auto_keywords.txt", auto_kw_str);
+    writeWholeFile(dir / "auto_keywords.txt", auto_kw_str);
 
     std::ostringstream meta;
     meta << "auto_learn=" << (auto_learn_ ? "true" : "false") << "\n"
          << "style_locked=" << (style_locked_by_user_ ? "true" : "false") << "\n";
-    writeWholeFile(dir + "/meta.conf", meta.str());
+    writeWholeFile(dir / "meta.conf", meta.str());
 }
 
 void PersonaEngine::recordUtterance(const std::string& final_text, const LlmCallFn& llm_fn) {

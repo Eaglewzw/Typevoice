@@ -1,5 +1,7 @@
 # 安装与构建指南
 
+Windows 用户请参阅 [Windows x64 安装、测试与源码构建](windows/README.md)。以下步骤适用于 Linux。
+
 ## 1. 目录结构
 
 ```text

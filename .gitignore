@@ -36,3 +36,6 @@ data/corrections/*.jsonl
 *.swp
 *~
 .DS_Store
+
+# Windows CMake build tree
+/build/

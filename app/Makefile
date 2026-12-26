@@ -12,7 +12,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(PKG_LIBS)
 
-%.o: %.cpp typevoice_core.h typevoice_ui.h
+%.o: %.cpp typevoice_core.h typevoice_ui.h ../common/history_text.h
 	$(CXX) $(CXXFLAGS) $(PKG_CFLAGS) -c $< -o $@
 
 clean:

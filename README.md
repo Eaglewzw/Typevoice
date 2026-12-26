@@ -4,10 +4,10 @@
 
 <h1 align="center">Typevoice</h1>
 
-<p align="center">基于 Qwen3-ASR-1.7B 的全栈纯 C++ 本地 Linux 语音输入工具，按一下说话，再按一下直接上屏。</p>
+<p align="center">基于 Qwen3-ASR 的本地 C++ 语音输入工具，支持 Linux 和 Windows x64。</p>
 
 <p align="center">
-  <a href="GUIDE.md"><strong>安装与构建</strong></a>　·　
+  <a href="windows/README.md"><strong>Windows 安装与测试</strong></a>　·　<a href="GUIDE.md"><strong>Linux 安装与构建</strong></a>　·　
   <a href="GUIDE.md#4-偏好设置"><strong>热键与外设</strong></a>　·　
   <a href="https://github.com/Eaglewzw/Typevoice/releases"><strong>Releases</strong></a>
 </p>
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  100% 纯 C++ 零 Python 依赖 · GGML CUDA / CPU 自动适配 · 稳态延迟 ~81ms · 右上角托盘选麦 · 52 种语言与方言
+  本地推理 · 无需 Python 运行环境 · Windows 默认 F9 · Linux 默认 Right Alt
 </p>
 
 <p align="center">
