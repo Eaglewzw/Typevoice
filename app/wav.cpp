@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <gio/gio.h>
@@ -127,6 +129,7 @@ bool read_wav(const std::filesystem::path& path, std::vector<int16_t>& pcm, std:
 namespace {
 constexpr size_t kHeader = 44;
 constexpr size_t kBytesPerSecond = kSampleRate * sizeof(int16_t);
+std::mutex training_mutex;
 
 std::filesystem::path recording_path(const std::string& id) {
     if (!std::getenv("HOME") || id.empty() || id.size() > 20 ||
@@ -139,7 +142,22 @@ bool private_directory(const std::filesystem::path& dir) {
     return lstat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
            (st.st_mode & 0077) == 0;
 }
+
+bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    struct stat src{}, dst{};
+    return lstat(a.c_str(), &src) == 0 && lstat(b.c_str(), &dst) == 0 &&
+           S_ISREG(src.st_mode) && src.st_dev == dst.st_dev && src.st_ino == dst.st_ino;
+}
 } // namespace
+
+std::filesystem::path training_directory() {
+    const auto* configured = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
+    const std::filesystem::path home = g_get_home_dir();
+    std::filesystem::path documents = configured ? configured : "";
+    if (!documents.is_absolute() || documents == home || documents == home / "")
+        documents = home / "Documents";
+    return documents / "Typevoice" / "训练数据";
+}
 
 bool save_recording(const std::string& id, const std::vector<int16_t>& pcm) {
     auto path = recording_path(id);
@@ -186,11 +204,72 @@ int recording_seconds(const std::string& id) {
 }
 
 bool remove_recording(const std::string& id) {
+    std::lock_guard lock(training_mutex);
     auto path = recording_path(id);
     if (path.empty()) return true; // Older entries have no associated recording.
     if (access(path.parent_path().c_str(), F_OK) && errno == ENOENT) return true;
     if (!private_directory(path.parent_path())) return false;
-    return unlink(path.c_str()) == 0 || errno == ENOENT;
+    auto root = training_directory();
+    auto clip = root / "audio" / path.filename();
+    bool removed = true;
+    if (private_directory(root) && private_directory(clip.parent_path()) && same_file(path, clip))
+        removed = unlink(clip.c_str()) == 0 || errno == ENOENT;
+    return (unlink(path.c_str()) == 0 || errno == ENOENT) && removed;
+}
+
+// Only complete model outputs belong in this dataset. User edits and
+// personal-memory replays must never become the model's initial prediction.
+bool write_training_data(const std::vector<HistoryEntry>& entries) {
+    std::lock_guard lock(training_mutex);
+    if (!std::getenv("HOME")) return false;
+    const auto root = training_directory(), audio = root / "audio";
+    for (const auto& dir : {root, audio})
+        if (g_mkdir_with_parents(dir.c_str(), 0700) != 0 || !private_directory(dir)) return false;
+
+    std::vector<Correction> edits;
+    if (!correction_detail::load(edits)) return false;
+    std::map<std::string, const Correction*> by_id;
+    for (const auto& edit : edits) by_id.emplace(edit.id, &edit);
+
+    auto tmp = (root / ".manifest-XXXXXX").string();
+    int fd = mkstemp(tmp.data());
+    if (fd < 0) return false;
+    FILE* out = fdopen(fd, "w");
+    if (!out) {
+        close(fd);
+        unlink(tmp.c_str());
+        return false;
+    }
+    bool ok = true;
+    std::set<std::string> seen;
+    for (const auto& entry : entries) {
+        if (entry.raw_text.empty() || (entry.polish_status != "applied" && entry.polish_status != "reviewed")
+            || !recording_seconds(entry.id)) continue;
+        const auto it = by_id.find(entry.id);
+        if (it != by_id.end() && it->second->raw != entry.raw_text) continue;
+        const auto& first = it == by_id.end() ? entry.text : it->second->polished;
+        if (first.empty() || !seen.insert(entry.id).second) continue;
+        auto src = recording_path(entry.id);
+        auto dst = audio / src.filename();
+        // A real, portable directory tree without duplicating WAV data.
+        // Never overwrite or follow an unrelated file at the target path.
+        if (!same_file(src, dst) && link(src.c_str(), dst.c_str()) != 0) {
+            ok = false;
+            break;
+        }
+        auto line = std::string("{\"audio\":\"audio/") + src.filename().string() +
+                    "\",\"raw_text\":\"" + json_escape(entry.raw_text) +
+                    "\",\"polished_text\":\"" + json_escape(first) + "\"}\n";
+        if (fwrite(line.data(), 1, line.size(), out) != line.size()) {
+            ok = false;
+            break;
+        }
+    }
+    ok = ok && fflush(out) == 0 && fsync(fd) == 0;
+    if (fclose(out) == 0 && ok && rename(tmp.c_str(), (root / "manifest.jsonl").c_str()) == 0)
+        return true;
+    unlink(tmp.c_str());
+    return false;
 }
 
 bool play_recording(const std::string& id, const std::atomic<unsigned>& generation, unsigned token) {

@@ -32,6 +32,10 @@ data/corrections/*
 !data/corrections/README.md
 
 # Local voice history, recordings and correction memory
+训练数据/
+**/data/training/
+**/training/manifest.jsonl
+**/training/audio/
 recordings/
 *.wav
 !**/assets/samples/asr_zh.wav

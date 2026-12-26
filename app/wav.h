@@ -8,6 +8,10 @@
 
 namespace typevoice {
 
+struct HistoryEntry;
+std::filesystem::path training_directory();
+bool write_training_data(const std::vector<HistoryEntry>& entries);
+
 bool read_wav(const std::filesystem::path& path, std::vector<int16_t>& pcm, std::string& error);
 
 // One private WAV per history ID. Never accept paths from the web view.

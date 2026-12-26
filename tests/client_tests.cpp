@@ -11,6 +11,7 @@ int main() {
     // The test runner supplies a temporary HOME. Never edit a user's history.
     const char* dir = std::getenv("TYPEVOICE_TEST_HOME");
     if (!dir || !std::getenv("HOME") || std::string(dir) != std::getenv("HOME")) return 1;
+    assert(training_directory() == std::filesystem::path(dir) / "Documents/Typevoice/训练数据");
     auto history = data_directory() / "history.tsv";
     std::filesystem::create_directories(history.parent_path());
     std::ofstream(history) << "12:02:00\tChinese\t20\t旧记录\n"
@@ -56,13 +57,49 @@ int main() {
     assert(read_wav(file,pcm,error) && pcm == sample);
     HistoryEntry e;
     e.id = id;
-    e.text = "录音测试";
+    e.text = "录音测试\n第二行";
+    e.raw_text = "录音\\测试\"原文\"";
+    e.polish_status = "applied";
     assert(append_history_file(e));
     auto edited = load_history_file();
+    const auto root = training_directory(), clip = root / "audio" / file.filename();
+    const auto manifest = root / "manifest.jsonl";
+    auto contents = [&] {
+        std::ifstream in(manifest);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string expected = "{\"audio\":\"audio/" + file.filename().string() +
+        "\",\"raw_text\":\"" + json_escape(e.raw_text) + "\",\"polished_text\":\"" + json_escape(e.text) + "\"}\n";
+    assert(write_training_data(edited) && contents() == expected);
+    assert(!std::filesystem::exists(data_directory() / "training"));
+    assert(std::filesystem::equivalent(file, clip));
+    assert((std::filesystem::status(manifest).permissions() & std::filesystem::perms::all) ==
+           (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    assert((std::filesystem::status(root).permissions() & std::filesystem::perms::all) ==
+           std::filesystem::perms::owner_all);
+    assert(write_training_data(edited) && contents() == expected);
+    auto ignored = e;
+    ignored.id = unique_entry_id();
+    assert(save_recording(ignored.id, sample));
+    for (auto status : {"skipped", "failed", "memory", "partial", "protected"}) {
+        ignored.polish_status = status;
+        assert(write_training_data({e, ignored}) && contents() == expected);
+    }
+    assert(!std::filesystem::exists(root / "audio" / (ignored.id + ".wav")));
+    assert(remove_recording(ignored.id));
     edited.back().text = "纠正后的内容";
+    assert(save_correction({id, e.raw_text, e.text, edited.back().text, "Chinese", false}));
     assert(save_history_file(edited));
+    assert(write_training_data(load_history_file()) && contents() == expected);
+    // A conflicting file must not be overwritten or published in a new index.
+    std::filesystem::remove(clip);
+    std::filesystem::create_symlink(history, clip);
+    assert(!write_training_data(edited) && contents() == expected && std::filesystem::is_symlink(clip));
+    std::filesystem::remove(clip);
+    assert(write_training_data(edited) && contents() == expected);
     assert(read_wav(file,pcm,error) && pcm == sample);
     assert(remove_recording(id) && remove_recording(id));
+    assert(!std::filesystem::exists(clip) && write_training_data(edited) && contents().empty());
     assert(!recording_seconds(id) && !std::filesystem::exists(file));
     std::filesystem::create_symlink(history, file);
     assert(!save_recording(id,sample) && !recording_seconds(id));

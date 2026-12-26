@@ -35,6 +35,13 @@ bool managed(const Config& cfg) {
     return cfg.server_url == "http://127.0.0.1:8000/transcribe" ||
            cfg.server_url == "http://localhost:8000/transcribe";
 }
+
+bool open_directory(GtkWidget* window, const std::filesystem::path& path) {
+    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+    bool ok = uri && gtk_show_uri_on_window(GTK_WINDOW(window), uri, GDK_CURRENT_TIME, nullptr);
+    g_free(uri);
+    return ok;
+}
 } // namespace
 
 MainWindow::~MainWindow() { shutdown(); }
@@ -323,8 +330,33 @@ void MainWindow::add_entry(const HistoryEntry& entry, std::vector<int16_t> audio
     });
 }
 
+void MainWindow::sync_training(bool open_folder) {
+    open_training_ |= open_folder;
+    if (training_busy_) {
+        training_pending_ = true;
+        return;
+    }
+    // Serialize snapshots so a slow write can never replace a newer one.
+    training_busy_ = true;
+    run([this, entries = history_] {
+        bool ok = write_training_data(entries);
+        return [this, ok] {
+            training_busy_ = false;
+            if (training_pending_) {
+                training_pending_ = false;
+                return sync_training();
+            }
+            if (!ok) toast("训练数据同步失败，请检查文档目录权限和磁盘空间。");
+            else if (open_training_ && !open_directory(window_, training_directory()))
+                toast("无法打开训练数据目录。");
+            open_training_ = false;
+        };
+    });
+}
+
 void MainWindow::send_history() {
     if (!ready_) return;
+    sync_training();
     auto corrections = read_corrections();
     json rows = json::array();
     auto stats = compute_stats(history_);
@@ -439,7 +471,7 @@ void MainWindow::remove_entry(const std::string& id) {
     if (id == playing_id_) stop_playback();
     auto* dialog =
         gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
-                               GTK_BUTTONS_OK_CANCEL, "删除这条历史记录和关联录音？已保存的文字训练样本和纠错记忆会保留。");
+                               GTK_BUTTONS_OK_CANCEL, "删除这条历史、录音和对应的语音训练样本？单独保存的文字纠错样本和个人记忆会保留。");
     bool yes = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (!yes) return;
@@ -554,13 +586,12 @@ void MainWindow::command(const std::string& command_text) {
         remove_entry(args);
     else if (key == "repolish" || key == "correct")
         correct(args, key == "repolish");
+    else if (key == "training")
+        sync_training(true);
     else if (key == "folder") {
         auto path = data_directory();
         g_mkdir_with_parents(path.c_str(), 0700);
-        gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-        if (!uri || !gtk_show_uri_on_window(GTK_WINDOW(window_), uri, GDK_CURRENT_TIME, nullptr))
-            toast("无法打开数据目录。");
-        g_free(uri);
+        if (!open_directory(window_, path)) toast("无法打开数据目录。");
     } else if (key == "export") {
         auto* dialog =
             gtk_file_chooser_dialog_new("导出记录", GTK_WINDOW(window_), GTK_FILE_CHOOSER_ACTION_SAVE, "取消",

@@ -213,7 +213,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
   <div class="panel" id="recent"></div>
 </section>
 <section id="past">
-  <header><h1>历史记录</h1><div class="actions"><button class="outline" data-action="export">导出记录</button><input id="query" placeholder="搜索转写内容" type="search"></div></header>
+  <header><h1>历史记录</h1><div class="actions"><button class="outline" data-action="training" title="打开 文档 → Typevoice → 训练数据">训练数据</button><button class="outline" data-action="export">导出记录</button><input id="query" placeholder="搜索转写内容" type="search"></div></header>
   <div class="panel" id="list"></div>
   <div class="heading"><small>显示最近 500 条，完整历史保存在本机。</small><button class="link" data-action="folder">打开数据目录</button></div>
 </section>
@@ -239,7 +239,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
   <div class="panel prefs">
     <div class="row setting"><b>录音设备</b><div class="actions"><select data-setting="device" aria-label="录音设备"></select><button class="outline" data-action="refresh" title="刷新设备"><span data-i="refresh"></span></button></div></div>
     <div class="row setting">
-      <b>保存历史录音<small>只保存在本机，删除记录时移除录音。关闭后不再保存新录音。</small></b>
+      <b>保存历史录音<small>录音与配对的训练数据仅存本机，随历史记录一起删除。关闭后不保存新录音。</small></b>
       <button class="toggle" role="switch" aria-label="保存历史录音" data-setting="saveAudio"></button>
     </div>
     <div class="row setting"><b>识别语言</b><select data-setting="language" aria-label="识别语言"><option>自动识别</option><option>中文</option><option>English</option><option>粤语</option><option>日本語</option><option>한국어</option></select></div>

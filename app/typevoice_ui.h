@@ -75,6 +75,8 @@ class MainWindow {
     void send(const nlohmann::json& data);
     void send_state();
     void send_history();
+    void sync_training(bool open_folder = false);
+    bool training_busy_ = false, training_pending_ = false, open_training_ = false;
     void select_page(const char* page_name);
     void command(const std::string& command);
     void correct(std::string args, bool preview);

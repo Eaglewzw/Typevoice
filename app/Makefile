@@ -30,4 +30,4 @@ clean:
 test: $(TARGET)
 	$(CXX) -std=c++20 -I. $(PKG_CFLAGS) ../tests/client_tests.cpp typevoice_core.o wav.o .build/resources.o -o .build/client-tests $(PKG_LIBS)
 	@dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; \
-		HOME="$$dir" TYPEVOICE_TEST_HOME="$$dir" .build/client-tests
+		HOME="$$dir" XDG_CONFIG_HOME="$$dir/.config" TYPEVOICE_TEST_HOME="$$dir" .build/client-tests
