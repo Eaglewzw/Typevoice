@@ -296,14 +296,16 @@ int main(int argc, char** argv) {
         if (transcription.joinable()) transcription.join();
         const auto active_app = imported ? "" : get_active_app_name();
         const auto destination = imported || cfg.no_paste ? None : target;
-        transcription = std::thread([&, snap = cfg, active_app, destination, pcm = std::move(pcm)] {
+        transcription = std::thread([&, snap = cfg, active_app, destination, pcm = std::move(pcm)]() mutable {
             HistoryEntry entry;
             bool ok = post_pcm_to_server(snap, pcm, entry.text, entry.language, entry.latency_ms, active_app,
                                          &entry.raw_text, &entry.polish_status);
             entry.id = unique_entry_id();
             entry.timestamp = current_time_str();
             entry.date = current_date_str();
-            on_ui([&, ok, entry = std::move(entry), destination, restore = snap.restore_clipboard] {
+            if (!snap.save_audio || !ok || entry.text.empty()) pcm.clear();
+            on_ui([&, ok, entry = std::move(entry), destination, restore = snap.restore_clipboard,
+                   audio = std::move(pcm)]() mutable {
                 processing = false;
                 main_win.set_dictation_state(UiState::Hidden);
                 if (!ok || entry.text.empty()) {
@@ -312,7 +314,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 hud.set_state(UiState::Done);
-                main_win.add_entry(entry);
+                main_win.add_entry(entry, std::move(audio));
                 if (destination) {
                     if (focus_window() != destination)
                         main_win.toast("焦点已变化，结果仅保存到历史记录。");
@@ -325,6 +327,7 @@ int main(int argc, char** argv) {
 
     auto start_recording = [&](UiState state) {
         if (processing || is_recording.load()) return;
+        main_win.stop_playback();
         target = focus_window();
         Config snap;
         {

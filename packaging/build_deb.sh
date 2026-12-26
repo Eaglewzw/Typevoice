@@ -73,6 +73,7 @@ language=
 polish=true
 restore_clipboard=true
 sound_cue=true
+save_audio=true
 sound_theme=
 pinned=false
 gpu=true

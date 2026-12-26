@@ -1,6 +1,8 @@
 #include "../common/correction_memory.h"
 #include "../common/semantic_guard.h"
 #include "persona_engine.h"
+#include "term_corrections.h"
+#include "dictation_text.h"
 #include "../common/json_string.h"
 #include "qwen3_asr.h"
 #include "ggml-backend.h"
@@ -117,10 +119,11 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         return raw_text;
     }
 
-    const bool structured = typevoice::isStructuredRequest(raw_text);
-    std::string sys_prompt = persona.buildSystemPrompt(raw_text, active_app);
+    const auto prepared = typevoice::correct_terminology(raw_text);
+    const bool structured = typevoice::isStructuredRequest(prepared);
+    std::string sys_prompt = persona.buildSystemPrompt(prepared, active_app);
     // A repeated salutation is meaningful even when the speaker stutters.
-    const auto source = typevoice::prepare_dictation(raw_text);
+    const auto source = typevoice::prepare_dictation(prepared);
     std::string input = source;
     const std::string structured_review = structured ? sys_prompt : "";
     if (structured) sys_prompt += "\n\n请按示例格式分条改写以下原文，不要遗漏时间或要求，不要擅自改变操作对象。";
@@ -129,7 +132,7 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         // Only disambiguate this ASR homophone in a UI correction request.
         if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
             if (input.find("润色") != std::string::npos)
-                sys_prompt += "保留原文中的功能名和操作对象，不要混淆用户手动纠错与模型自动润色。";
+                sys_prompt += "保留原文中的功能名称，区分人工纠错和模型润色。";
             size_t pos = 0;
             while ((pos = input.find("历史记录员", pos)) != std::string::npos) {
                 input.replace(pos, sizeof("历史记录员") - 1, "历史记录页");
@@ -138,24 +141,35 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         }
         input = "原文：" + input + "\n改写：";
     }
+    if (!structured) sys_prompt += "\n严禁翻译。中文句子保留中文，英语句子保留英语，技术名词和型号按原文书写。";
     const int limit = std::clamp(static_cast<int>(raw_text.size()), 512, 2048);
     auto acceptable = [&](const std::string& text) {
         return !text.empty() && text.size() <= raw_text.size() * 2 + 64;
     };
     auto cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", limit, structured);
-    if (!acceptable(cleaned)) return raw_text;
-    cleaned = typevoice::collapse_address(cleaned);
-    if (typevoice::semantic_risk(source, cleaned, structured)) {
+    if (!acceptable(cleaned)) return prepared;
+    cleaned = typevoice::normalize_dictation(typevoice::collapse_address(cleaned), true);
+    auto needs_review = [&](const std::string& draft) {
+        if (structured && source.find("点击纠错") != source.npos && draft.find("纠错") == draft.npos)
+            return true;
+        return typevoice::semantic_risk(source, draft, structured);
+    };
+    if (needs_review(cleaned)) {
         // Retry from the source without the rejected draft.
         // Keep the original if the review still changes important details.
-        const std::string review = structured ? structured_review : "你是听写校对员。严格保留原意，只做最少的口语整理。"
+        std::string review = structured ? structured_review : "你是听写校对员。严格保留原意，只做最少的口语整理。"
             "保留开头的称呼一次、请求的动作、疑问和语气。不要改换人称，保留原有的咱们、我们、你们等主语。保留时间、数字、条件、否定、暂缓和先后关系。"
             "去除无意义的填充词和口吃重复，明确的数值用阿拉伯数字，保留约数原文。若明确改口，只保留最后的数值及对应的单位和对象，删去被纠正的内容。"
             "禁止回答、扩写或概括。仅输出原语言成稿。"
             "例如“原本计划买2台电脑，不对，改成4台，先不要付款。”写成“计划买4台电脑，先不要付款。”";
+        if (structured && source.find("点击纠错") != source.npos)
+            review += "\n只输出编号后的需求。保留原文中的“纠错”功能及其操作范围，不要遗漏其他要求。";
+        if (typevoice::semantic_detail::language_changed(source, cleaned))
+            review += "\n禁止翻译，务必沿用原文语言。中文句子保留中文，英文句子保留英文。";
         auto retry = typevoice::collapse_address(
             call_local_llm(polish_host, polish_port, review, input + " /no_think", limit, true));
-        if (!acceptable(retry) || typevoice::semantic_risk(source, retry, structured)) {
+        retry = typevoice::normalize_dictation(retry, true);
+        if (!acceptable(retry) || needs_review(retry)) {
             status = Polish::Protected;
             return source;
         }

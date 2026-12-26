@@ -62,6 +62,9 @@ void MainWindow::init(Config* cfg, std::mutex* mutex, HudOverlay* hud, std::func
         gtk_window_set_icon(GTK_WINDOW(window_), icon);
         g_object_unref(icon);
     }
+    g_signal_connect(window_, "hide", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+        static_cast<MainWindow*>(data)->stop_playback();
+    }), this);
     g_signal_connect(window_, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), nullptr);
 
     // All content is embedded. No remote page should have access to desktop commands.
@@ -120,6 +123,7 @@ void MainWindow::shutdown() {
     if (!window_) return;
     if (health_timer_id_) g_source_remove(health_timer_id_);
     if (workers_timer_) g_source_remove(workers_timer_);
+    stop_playback();
     workers_.clear();
     cleanup_status_notifier();
     ready_ = false;
@@ -197,6 +201,7 @@ void MainWindow::send_state() {
           {"hold", c.mode == "ptt"},
           {"mini", c.pinned},
           {"sound", c.sound_cue},
+          {"saveAudio", c.save_audio},
           {"restoreClipboard", c.restore_clipboard},
           {"soundThemes", sounds},
           {"soundTheme", index_of(themes_, c.sound_theme)},
@@ -273,14 +278,49 @@ void MainWindow::set_dictation_state(UiState state, const std::string& status) {
     send_state();
 }
 
-void MainWindow::add_entry(const HistoryEntry& entry) {
+void MainWindow::stop_playback() {
+    if (playing_id_.empty()) return;
+    ++playback_generation_;
+    playing_id_.clear();
+    if (ready_) send({{"playing", ""}});
+}
+
+void MainWindow::toggle_playback(const std::string& id) {
+    if (id.empty() || recording(state_) || state_ == UiState::Processing) return;
+    if (playing_id_ == id) return stop_playback();
+    if (std::none_of(history_.begin(), history_.end(), [&](const auto& e) { return e.id == id; })) return;
+    auto token = ++playback_generation_;
+    playing_id_ = id;
+    send({{"playing", id}});
+    run([this, id, token] {
+        bool ok = play_recording(id, playback_generation_, token);
+        return [this, ok, token] {
+            if (token != playback_generation_) return;
+            stop_playback();
+            if (!ok) toast("无法播放录音，请检查音频文件或输出设备。");
+        };
+    });
+}
+
+void MainWindow::add_entry(const HistoryEntry& entry, std::vector<int16_t> audio) {
     if (!append_history_file(entry)) {
         send({{"unsaved", entry.text}});
         toast("未能写入历史记录，请复制当前结果。");
         return;
     }
     history_.push_back(entry);
-    send_history();
+    if (audio.empty()) return send_history();
+    run([this, id = entry.id, audio = std::move(audio)] {
+        bool ok = save_recording(id, audio);
+        return [this, id, ok] {
+            if (std::none_of(history_.begin(), history_.end(), [&](const auto& e) { return e.id == id; })) {
+                if (ok) remove_recording(id);
+                return;
+            }
+            if (!ok) toast("文字已保存，录音写入失败，请检查磁盘空间和权限。");
+            send_history();
+        };
+    });
 }
 
 void MainWindow::send_history() {
@@ -295,7 +335,7 @@ void MainWindow::send_history() {
         rows.push_back(
             json::array({e.date, e.timestamp, e.latency_ms, e.text, e.raw_text == e.text ? "" : e.raw_text,
                          e.polish_status, e.id, edited ? found->second.polished : e.text, edited,
-                         edited && found->second.remember}));
+                         edited && found->second.remember, recording_seconds(e.id)}));
     }
     send({{"history", std::move(rows)},
           {"chars", stats.total_chars},
@@ -395,9 +435,11 @@ void MainWindow::correct(std::string args, bool preview) {
 }
 
 void MainWindow::remove_entry(const std::string& id) {
+    if (id.empty() || std::none_of(history_.begin(), history_.end(), [&](const auto& e) { return e.id == id; })) return;
+    if (id == playing_id_) stop_playback();
     auto* dialog =
         gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
-                               GTK_BUTTONS_OK_CANCEL, "删除这条历史记录？已保存的训练样本和纠错记忆会保留。");
+                               GTK_BUTTONS_OK_CANCEL, "删除这条历史记录和关联录音？已保存的文字训练样本和纠错记忆会保留。");
     bool yes = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (!yes) return;
@@ -405,6 +447,7 @@ void MainWindow::remove_entry(const std::string& id) {
     std::erase_if(updated, [&](const auto& row) { return row.id == id; });
     if (!save_history_file(updated)) return toast("删除失败。");
     history_ = std::move(updated);
+    if (!remove_recording(id)) toast("记录已删除，关联录音未能清理，请检查本地数据目录。");
     send_history();
 }
 
@@ -425,6 +468,7 @@ void MainWindow::import_wav(bool sample) {
         gtk_widget_destroy(dialog);
         if (path.empty()) return;
     }
+    stop_playback();
     std::vector<int16_t> pcm;
     std::string error;
     if (!read_wav(path, pcm, error)) return toast(error);
@@ -445,6 +489,8 @@ void MainWindow::change_setting(const std::string& key, size_t index) {
             c.language = languages[index];
         else if (key == "soundTheme" && index < themes_.size())
             c.sound_theme = themes_[index];
+        else if (key == "saveAudio")
+            c.save_audio = index;
         else if (key == "sound")
             c.sound_cue = index;
         else if (key == "hold")
@@ -484,6 +530,10 @@ void MainWindow::command(const std::string& command_text) {
         on_toggle_record_();
     else if (key == "file" || key == "sample")
         import_wav(key == "sample");
+    else if (key == "play")
+        toggle_playback(args);
+    else if (key == "stop-playback")
+        stop_playback();
     else if (key == "words")
         save_words(args);
     else if (key == "refresh")

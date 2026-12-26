@@ -38,6 +38,7 @@ struct Config {
     bool no_paste = false;
     bool start_hidden = false;
     bool sound_cue = true;
+    bool save_audio = true;
     std::string sound_theme;
     bool pinned = false;
     bool gpu = true;

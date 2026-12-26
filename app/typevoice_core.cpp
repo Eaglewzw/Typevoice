@@ -248,6 +248,7 @@ void load_config_file(Config& cfg) {
         else if (k == "restore_clipboard") cfg.restore_clipboard = (v == "1" || v == "true");
         else if (k == "no_paste") cfg.no_paste = (v == "1" || v == "true");
         else if (k == "start_hidden") cfg.start_hidden = (v == "1" || v == "true");
+        else if (k == "save_audio") cfg.save_audio = (v == "1" || v == "true");
         else if (k == "sound_theme") cfg.sound_theme = v;
         else if (k == "pinned") cfg.pinned = (v == "1" || v == "true");
         else if (k == "gpu") cfg.gpu = (v == "1" || v == "true");
@@ -272,6 +273,7 @@ void save_config_file(const Config& cfg) {
       << "restore_clipboard=" << (cfg.restore_clipboard ? "true" : "false") << "\n"
       << "start_hidden=" << (cfg.start_hidden ? "true" : "false") << "\n"
       << "no_paste=" << (cfg.no_paste ? "true" : "false") << "\n"
+      << "save_audio=" << (cfg.save_audio ? "true" : "false") << "\n"
       << "sound_theme=" << sanitize_tsv_field(cfg.sound_theme) << "\n"
       << "pinned=" << (cfg.pinned ? "true" : "false") << "\n"
       << "gpu=" << (cfg.gpu ? "true" : "false") << "\n"

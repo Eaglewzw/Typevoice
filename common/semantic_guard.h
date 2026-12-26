@@ -194,6 +194,53 @@ inline int english_number(View word) {
     return -1;
 }
 
+// Never use a successful numeric comparison as permission to translate.
+inline bool language_changed(View original, View output) {
+    struct Counts { size_t han = 0, latin = 0, kana = 0, hangul = 0; };
+    auto count = [](View s) {
+        Counts c;
+        while (!s.empty()) {
+            auto ch = first_char(s);
+            if (ch.size() == 3) {
+                if (ch >= "一" && ch <= "鿿") ++c.han;
+                if (ch >= "ぁ" && ch <= "ヿ") ++c.kana;
+                if (ch >= "가" && ch <= "힣") ++c.hangul;
+            } else if (letter(s[0]) || (s[0] >= 'A' && s[0] <= 'Z')) ++c.latin;
+            s.remove_prefix(ch.size());
+        }
+        return c;
+    };
+    auto a = count(original), b = count(output);
+    if (a.kana >= 3) return !b.kana && b.han + b.latin >= 3;
+    if (a.hangul >= 3) return !b.hangul && b.han + b.latin >= 3;
+    if (a.han >= 2 && !a.kana && !a.hangul)
+        return (!b.han && b.latin + b.kana + b.hangul >= 2) ||
+               (a.han >= 8 && b.han * 5 < a.han && b.latin > a.latin + 12);
+    return a.latin >= 3 && !a.han && !a.kana && !a.hangul &&
+           (b.han + b.kana + b.hangul >= 2 && b.latin * 2 < a.latin);
+}
+
+// Keep the letters as well as the digits in part numbers. Whitespace between
+// a prefix and the number is common in dictated text.
+inline std::vector<std::string> model_ids(View s) {
+    std::vector<std::string> ids;
+    while (!s.empty()) {
+        if (!letter(s.front())) { s.remove_prefix(1); continue; }
+        size_t n = 1;
+        while (n < s.size() && letter(s[n])) ++n;
+        View name = s.substr(0, n);
+        s.remove_prefix(n);
+        if (name.size() != 1 && name != "esp" && name != "rk" && name != "stm" && name != "gpio") continue;
+        if (name.size() == 1 && View("sxhtmrva").find(name) == View::npos) continue;
+        while (s.starts_with(' ')) s.remove_prefix(1);
+        if (s.empty() || !digit(s.front())) continue;
+        auto end = s.find_first_not_of("0123456789");
+        ids.push_back(std::string(name) + std::string(s.substr(0, end)));
+        s.remove_prefix(std::min(end, s.size()));
+    }
+    return ids;
+}
+
 struct Facts {
     std::vector<std::string> values;
     bool negative = false, conditional = false, exception = false, percent = false;
@@ -418,7 +465,7 @@ inline std::string prepare_dictation(const std::string& raw) {
 inline bool semantic_risk(const std::string& raw, const std::string& polished, bool structured = false) {
     using namespace semantic_detail;
     if (raw == polished) return false;
-    if (polished.empty()) return !raw.empty();
+    if (polished.empty() || language_changed(raw, polished)) return true;
     auto lower = [](std::string s) {
         for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
         return s;
@@ -449,7 +496,10 @@ inline bool semantic_risk(const std::string& raw, const std::string& polished, b
     auto a = after_calls(source, name);
     auto b = after_calls(target, name);
     if (!skip_fillers(a).empty() && skip_fillers(b).empty()) return true;
-    return facts(a, structured) != facts(b, structured) || reversed_steps(a, b) || request_lost(a, b);
+    for (View name : {"freecad","kicad","solidworks","cuda","fpc","esp32"})
+        if (a.find(name) != View::npos && b.find(name) == View::npos) return true;
+    return model_ids(a) != model_ids(b) || facts(a, structured) != facts(b, structured) ||
+           reversed_steps(a, b) || request_lost(a, b);
 }
 
 }  // namespace typevoice

@@ -28,7 +28,18 @@ server_cpp/typevoice-server
 *.buildinfo
 
 # Local user correction datasets (private voice records)
-data/corrections/*.jsonl
+data/corrections/*
+!data/corrections/README.md
+
+# Local voice history, recordings and correction memory
+recordings/
+*.wav
+!**/assets/samples/asr_zh.wav
+!**/assets/sounds/start.wav
+!**/assets/sounds/stop.wav
+history.tsv
+Typevoice.md
+memory.jsonl
 
 # Editor / OS
 .vscode/

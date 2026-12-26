@@ -3,6 +3,7 @@
 #include "../common/history_text.h"
 #include "persona_engine.h"
 #include "dictation_text.h"
+#include "term_corrections.h"
 
 #include <algorithm>
 #include <cctype>
@@ -479,33 +480,7 @@ std::string PersonaEngine::applyUserReplacements(const std::string& text, bool p
             }
         }
     }
-    if (rules.empty()) return out;
-
-    // Longest-match first so multi-word phrases replace before shorter substrings
-    std::sort(rules.begin(), rules.end(), [](const auto& a, const auto& b) {
-        return a.first.size() > b.first.size();
-    });
-
-    for (const auto& [lhs, rhs] : rules) {
-        std::string low_lhs = toLowerAscii(lhs);
-        std::string low_out = toLowerAscii(out);
-        size_t pos = 0;
-        std::string next;
-        bool replaced = false;
-        while (true) {
-            size_t found = low_out.find(low_lhs, pos);
-            if (found == std::string::npos) {
-                if (replaced) next.append(out, pos, std::string::npos);
-                break;
-            }
-            next.append(out, pos, found - pos);
-            next.append(rhs);
-            pos = found + lhs.size();
-            replaced = true;
-        }
-        if (replaced) out = std::move(next);
-    }
-    return out;
+    return replace_terms(out, rules);
 }
 
 void PersonaEngine::saveLocked() const {

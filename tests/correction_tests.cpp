@@ -1,4 +1,5 @@
 #include "correction_memory.h"
+#include "term_corrections.h"
 
 #include <iostream>
 #include <iterator>
@@ -79,6 +80,42 @@ int main() {
     CHECK(prompt.find("Second choice") != std::string::npos && prompt.find("Third choice") != std::string::npos);
     CHECK(prompt.find(en.corrected) == std::string::npos && prompt.find("xxxx") == std::string::npos);
 
+    // The previous sentence need not match. A shared project topic and a
+    // compact, unambiguous edit should work even without a full-sentence hit.
+    Correction name{"custom", "键盘固件使用青风库。", "键盘固件使用青风库。", "键盘固件使用清风库。", "Chinese"};
+    CHECK(save_correction(name));
+    const std::string unseen = "帮我更新键盘的青风库并运行测试。";
+    CHECK(correction_context(unseen).empty());
+    CHECK(correct_terminology(unseen) == "帮我更新键盘的清风库并运行测试。");
+    CHECK(correct_terminology("青风吹过山谷。") == "青风吹过山谷。");
+    name.remember = false;
+    CHECK(save_correction(name));
+    CHECK(correct_terminology(unseen) == unseen);
+    name.remember = true;
+    CHECK(save_correction(name));
+    CHECK(save_correction({"conflict","键盘装青风库。","键盘装青风库。","键盘装轻风库。","Chinese"}));
+    CHECK(correct_terminology(unseen) == unseen);
+    CHECK(save_correction({"chip","主板使用H3。","主板使用H3。","主板使用S3。","Chinese"}));
+    CHECK(correct_terminology("请使用H3主板。") == "请使用H3主板。");
+    CHECK(save_correction({"number","我有12块主板。","我有12块主板。","我有24块主板。","Chinese"}));
+    CHECK(correct_terminology("需要12块主板。") == "需要12块主板。");
+    CHECK(save_correction({"alias","键盘图纸在云桥里。","键盘图纸在云桥里。","键盘图纸在SkyBridge里。","Chinese"}));
+    CHECK(correct_terminology("请把键盘的云桥打开。") == "请把键盘的SkyBridge打开。");
+    CHECK(correct_terminology("房间靠近云桥。") == "房间靠近云桥。");
+    CHECK(correct_terminology("卧室的灯打开。") == "卧室的灯打开。");
+    CHECK(correct_terminology("用卧室的连接器和PC排线。") == "用卧式的连接器和FPC排线。");
+    CHECK(correct_terminology("用贴片替代自插元件。") == "用贴片替代直插元件。");
+    CHECK(correct_terminology("亲自插入元件。") == "亲自插入元件。");
+    CHECK(correct_terminology("仓库里保存了分子式。") == "仓库里保存了分子式。");
+    CHECK(correct_terminology("用集群集中计算矩阵乘法。") == "用集群集中计算矩阵乘法。");
+    CHECK(correct_terminology("分子和分母的比值。") == "分子和分母的比值。");
+    CHECK(correct_terminology("请推送这个Git分子。") == "请推送这个Git分支。");
+    CHECK(correct_terminology("请检查导热性能和MCU芯片。") == "请检查导热性能和MCU芯片。");
+    CHECK(correct_terminology("粉丝们看球。") == "粉丝们看球。");
+    const Replacements dict = {{"PC排线","FPC排线"},{"CAD","FreeCAD"},{"接口","USB接口"}};
+    for (std::string s : {"FPC排线","FreeCAD","USB接口","“PC排线”","CADENCE","RPC排线"})
+        CHECK(replace_terms(s,dict)==s);
+    CHECK(replace_terms("pc排线、CAD和接口",dict)=="FPC排线、FreeCAD和USB接口");
     auto original = contents(file);
     CHECK(!save_correction({"empty", "test", "", " \n\t", ""}));
     CHECK(!save_correction({"invalid", "test", "", "\xff", ""}));

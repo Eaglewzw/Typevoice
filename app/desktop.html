@@ -85,6 +85,13 @@ kbd{font:600 12px/1.3 "Segoe UI",sans-serif;color:#444c57;background:white;borde
 .entry{margin:0 17px;display:flex;gap:13px;padding:15px 0;align-items:flex-start}
 .entry>div{min-width:0;flex:1}
 .entry p{white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;line-height:1.7}
+.clip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.clip svg{width:15px;height:15px}
+.entry .clip,.editBody .clip{padding:2px 7px;color:var(--blue);background:#edf5ff;border-radius:12px}
+.entry .clip:hover,.editBody .clip:hover{background:#dcecff}
+.clip[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--blue)}
+.entry .meta{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.entry .meta time{margin:0}
 .entry time{font-size:12px;color:var(--muted);display:block;margin-bottom:4px;font-variant-numeric:tabular-nums}
 .entry details{margin-top:7px;font-size:13px;color:var(--muted)}
 .entry summary{cursor:pointer;width:fit-content}
@@ -231,6 +238,10 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
   </div>
   <div class="panel prefs">
     <div class="row setting"><b>录音设备</b><div class="actions"><select data-setting="device" aria-label="录音设备"></select><button class="outline" data-action="refresh" title="刷新设备"><span data-i="refresh"></span></button></div></div>
+    <div class="row setting">
+      <b>保存历史录音<small>只保存在本机，删除记录时移除录音。关闭后不再保存新录音。</small></b>
+      <button class="toggle" role="switch" aria-label="保存历史录音" data-setting="saveAudio"></button>
+    </div>
     <div class="row setting"><b>识别语言</b><select data-setting="language" aria-label="识别语言"><option>自动识别</option><option>中文</option><option>English</option><option>粤语</option><option>日本語</option><option>한국어</option></select></div>
     <div class="row setting"><b>全局快捷键<small>单按 Alt 触发听写，组合键保持原有功能。</small></b><select data-setting="key" aria-label="全局快捷键"><option>右 Alt</option><option>左 Alt</option><option>左右 Alt 均可</option><option>Right Ctrl</option><option>F9</option><option>F8</option><option>Right Super</option><option>Caps Lock</option></select></div>
     <div class="row setting"><b>触发方式<small>按一下开始，再按一下结束。按 Esc 可取消。</small></b><select data-setting="hold" aria-label="触发方式"><option>按一下开始，再按一下结束</option><option>按住说话</option></select></div>
@@ -253,7 +264,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
     <div class="row setting"><b>自动润色<small id="polishLabel"></small></b><button class="toggle" role="switch" aria-label="自动润色" data-setting="polish"></button></div>
     <div class="row setting"><b>本地模型服务<small>更改加速或润色设置后会自动重启。</small></b><button class="outline" data-action="restart">重启服务</button></div>
     <div class="row setting"><b>还原剪贴板<small>自动输入后恢复原有剪贴板文字。</small></b><button class="toggle" role="switch" aria-label="还原剪贴板" data-setting="restoreClipboard"></button></div>
-    <div class="row setting"><b>本机数据<small>保存转写文字和设置，录音不会写入磁盘。</small></b><button class="outline" data-action="folder">打开目录</button></div>
+    <div class="row setting"><b>本机数据<small>查看历史记录和设置，已保存的录音位于 recordings 文件夹。</small></b><button class="outline" data-action="folder">打开目录</button></div>
   </div>
   <div class="row"><span class="hint">Typevoice · Linux x64</span><button data-action="quit" class="outline">退出应用</button></div>
 </section>
@@ -261,7 +272,7 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
 <div id="toast" hidden></div>
 <dialog id="correction" aria-labelledby="editTitle" aria-describedby="editHint">
   <div class="editBody">
-    <h2 id="editTitle">整段纠错</h2>
+    <div class="row"><h2 id="editTitle">整段纠错</h2><div id="editRecording"></div></div>
     <p class="hint" id="editHint">保存后只更新这条历史记录，其他应用中已输入的文字不会改变。</p>
     <div class="references">
       <div><b>原始识别</b><p id="original" tabindex="0"></p></div>
@@ -357,6 +368,7 @@ function renderUsage(models){
  $("sampleTime").textContent="每 2 秒刷新 · "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
 }
 function page(name) {
+ if(playing)send("stop-playback");
  document.querySelectorAll("section").forEach(s=>s.classList.toggle("active",s.id===name));
  document.querySelectorAll("aside button").forEach(b=>b.classList.toggle("current",b.dataset.page===name));
  document.querySelector("main").scrollTop=0;
@@ -382,18 +394,39 @@ function empty(box,text,sample=false){
  }
  box.append(content);
 }
+let playing="";
+function syncClip(button){
+ const active=button.dataset.audioId===playing;
+ const label=active?"停止播放":"播放录音";
+ button.setAttribute("aria-pressed",String(active));
+ button.setAttribute("aria-label",label+" "+button.dataset.duration);
+ button.title=label;
+ button.disabled=config.state===2||config.state===3;
+ button.replaceChildren(icon(active?"stop":"play"),document.createTextNode(active?"停止":button.dataset.duration));
+}
+function clip(id,seconds){
+ const button=node("button","","clip");
+ button.dataset.audioId=id;
+ button.dataset.duration=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+ button.onclick=()=>send("play:"+id);
+ syncClip(button);
+ return button;
+}
 function renderHistory(recent) {
  const box=recent?$("recent"):$("list");
  box.replaceChildren();
  const query=recent?"":$("query").value.toLowerCase().trim();
  historyRows.forEach((entry,i)=>{
-   const [date,time,ms,text,raw,polish,id,first,corrected,remember]=entry;
+   const [date,time,ms,text,raw,polish,id,first,corrected,remember,seconds]=entry;
    if((recent && i>=3) || (query && ![text,raw,first].some(s=>s?.toLowerCase().includes(query))))return;
    const row=node("div","","entry"),body=node("div"),btn=node("button");
    const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色",
      memory:"个人纠错记忆",protected:"保留原意 · 原文",reviewed:"已复核"}[polish];
    const status=corrected?(remember?"已纠错 · 已记忆":"已纠错"):label;
-   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(status?"   ·   "+status:"")),node("p",text));
+   const meta=node("div","","meta");
+   meta.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(status?"   ·   "+status:"")));
+   if(seconds)meta.append(clip(id,seconds));
+   body.append(meta,node("p",text));
    if(raw){
      const comparison=node("details");
      comparison.append(node("summary","查看识别原文"),node("p",raw));
@@ -419,7 +452,10 @@ $("query").oninput=()=>renderHistory(false);
 
 const dialog=$("correction"), draft=$("draft");
 let editing=null, pending=null;
-function openEditor([,,,text,raw,polish,id,first,corrected,remember]){
+function openEditor([,,,text,raw,polish,id,first,corrected,remember,seconds]){
+ if(playing && id!==playing)send("stop-playback");
+ $("editRecording").replaceChildren();
+ if(seconds)$("editRecording").append(clip(id,seconds));
  editing={id,text,original:raw||text,corrected};
  $("original").textContent=editing.original;
  $("firstLabel").textContent=["applied","partial","reviewed"].includes(polish)?"首次 AI 润色":"首次输出";
@@ -527,6 +563,7 @@ $("cancelEdit").onclick=()=>dialog.close();
 dialog.oncancel=e=>{if(pending?.action==="correct")e.preventDefault()};
 dialog.onclose=()=>{
  if(dialog.open)return;
+ if(playing)send("stop-playback");
  // The host may rebuild the list before acknowledging a save.
  const trigger=Array.from(document.querySelectorAll("section.active .edit")).find(b=>b.dataset.record===editing.id);
  (trigger || $("query")).focus({preventScroll:true});
@@ -578,6 +615,7 @@ function update(data){
  const state=data.state, busy=state!==1 && state!==4;
  const gpu=data.backend && data.backend!=="CPU";
  const backend=gpu?"GPU · "+data.backend.replace(/[0-9]+$/,""):"CPU";
+ if(document.body.dataset.state!==String(state))document.querySelectorAll(".clip").forEach(b=>b.disabled=busy);
  document.body.dataset.state=state;
  $("asrUsage").querySelector("b").textContent=data.asrModel||"Qwen3-ASR";
  const pb=data.polishBackend;
@@ -623,6 +661,11 @@ function update(data){
  if(dialog.open)syncEditor();
 }
 function receive(data){
+ if(data.playing!==undefined){
+   playing=data.playing;
+   document.querySelectorAll(".clip").forEach(syncClip);
+   return;
+ }
  if(data.page)return page(data.page);
  if(data.resources)return renderUsage(data.resources);
  if(data.correctionId!==undefined)return correctionResult(data);

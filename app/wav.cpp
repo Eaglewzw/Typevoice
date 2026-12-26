@@ -2,6 +2,9 @@
 #include "typevoice_core.h"
 
 #include <algorithm>
+#include <sys/stat.h>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -119,6 +122,96 @@ bool read_wav(const std::filesystem::path& path, std::vector<int16_t>& pcm, std:
         return false;
     }
     return decode_wav(input, pcm, error);
+}
+
+namespace {
+constexpr size_t kHeader = 44;
+constexpr size_t kBytesPerSecond = kSampleRate * sizeof(int16_t);
+
+std::filesystem::path recording_path(const std::string& id) {
+    if (!std::getenv("HOME") || id.empty() || id.size() > 20 ||
+        id.find_first_not_of("0123456789") != std::string::npos) return {};
+    return data_directory() / "recordings" / (id + ".wav");
+}
+
+bool private_directory(const std::filesystem::path& dir) {
+    struct stat st{};
+    return lstat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
+           (st.st_mode & 0077) == 0;
+}
+} // namespace
+
+bool save_recording(const std::string& id, const std::vector<int16_t>& pcm) {
+    auto path = recording_path(id);
+    if (path.empty() || pcm.empty() || pcm.size() > kSampleRate * kMaxRecordSec) return false;
+    auto dir = path.parent_path();
+    if (g_mkdir_with_parents(dir.c_str(), 0700) != 0 || !private_directory(dir)) return false;
+    auto temp = path.string() + ".XXXXXX";
+    int fd = mkstemp(temp.data()); // 0600
+    if (fd < 0) return false;
+    auto* f = fdopen(fd, "wb");
+    bool ok = false;
+    if (f) {
+        // The desktop build targets little-endian Linux. Match the 16 kHz
+        // mono PCM sent to ASR, including pauses before VAD segmentation.
+        char header[kHeader] = {'R','I','F','F'};
+        const uint32_t bytes = pcm.size() * sizeof(int16_t);
+        auto put = [&](size_t i, uint32_t v) { std::memcpy(header+i, &v, 4); };
+        put(4, 36+bytes);
+        std::memcpy(header+8, "WAVEfmt ", 8);
+        put(16, 16);
+        header[20] = header[22] = 1;
+        put(24, kSampleRate);
+        put(28, kBytesPerSecond);
+        header[32] = 2;
+        header[34] = 16;
+        std::memcpy(header+36, "data", 4);
+        put(40, bytes);
+        ok = fwrite(header, 1, sizeof(header), f) == sizeof(header) && fwrite(pcm.data(), 1, bytes, f) == bytes;
+        ok = fclose(f) == 0 && ok;
+    } else close(fd);
+    // Publish only complete files and never overwrite a previous recording.
+    ok = ok && link(temp.c_str(), path.c_str()) == 0;
+    unlink(temp.c_str());
+    return ok;
+}
+
+int recording_seconds(const std::string& id) {
+    auto path = recording_path(id);
+    struct stat st{};
+    if (path.empty() || !private_directory(path.parent_path()) || lstat(path.c_str(), &st) ||
+        !S_ISREG(st.st_mode) || st.st_size <= static_cast<off_t>(kHeader) ||
+        st.st_size > static_cast<off_t>(kHeader + kBytesPerSecond * kMaxRecordSec)) return 0;
+    return (st.st_size - kHeader + kBytesPerSecond - 1) / kBytesPerSecond;
+}
+
+bool remove_recording(const std::string& id) {
+    auto path = recording_path(id);
+    if (path.empty()) return true; // Older entries have no associated recording.
+    if (access(path.parent_path().c_str(), F_OK) && errno == ENOENT) return true;
+    if (!private_directory(path.parent_path())) return false;
+    return unlink(path.c_str()) == 0 || errno == ENOENT;
+}
+
+bool play_recording(const std::string& id, const std::atomic<unsigned>& generation, unsigned token) {
+    std::vector<int16_t> pcm;
+    std::string error;
+    if (!recording_seconds(id) || !read_wav(recording_path(id), pcm, error) || generation != token)
+        return false;
+    pa_sample_spec spec{PA_SAMPLE_S16LE, kSampleRate, 1};
+    pa_buffer_attr attr{UINT32_MAX, kBytesPerSecond/10, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    auto* stream = pa_simple_new(nullptr, "Typevoice", PA_STREAM_PLAYBACK, nullptr, "历史录音",
+                                 &spec, nullptr, &attr, nullptr);
+    if (!stream) return false;
+    bool ok = true;
+    for (size_t i = 0; generation == token && i < pcm.size() && ok; i += kFrameSamples) {
+        auto count = std::min<size_t>(kFrameSamples, pcm.size() - i);
+        ok = pa_simple_write(stream, pcm.data()+i, count*sizeof(int16_t), nullptr) == 0;
+    }
+    if (generation != token) pa_simple_flush(stream, nullptr);
+    else if (ok) ok = pa_simple_drain(stream, nullptr) == 0;
+    pa_simple_free(stream);
+    return ok;
 }
 
 std::vector<std::string> sound_themes() {

@@ -1,4 +1,5 @@
 #include "dictation_text.h"
+#include <cctype>
 #include "../common/semantic_guard.h"
 
 namespace typevoice {
@@ -130,6 +131,16 @@ void append_number(std::string& out, View& s, bool polish) {
     if (left.ends_with("是") || left.ends_with("为")) left.remove_suffix(3);
     bool id = ends(left, {"型号","编号","序号","数字","电话","手机号","尾号","验证码","芯片","瑞芯微",
                           "版本","版本号","RK","rk","RP","ESP","STM","GPIO","引脚","端口"});
+    // A model suffix is part of an identifier. Do not turn "版本A三天"
+    // into a different identifier, or treat an ordinary word ending in s as S.
+    if (polish && !left.empty() && value.size() <= 3) {
+        size_t pos = left.size();
+        while (pos && left[pos-1] == ' ') --pos;
+        if (pos && View("SXHTMRVA").find(left[pos-1]) != View::npos &&
+            (pos == 1 || (!std::isalnum(static_cast<unsigned char>(left[pos-2])) && left[pos-2] != '_')) &&
+            !starts(s, {"天","周","个月","个人","次","小时","分钟","年","月","日","个","台","块","代"}))
+            id = true;
+    }
     if (semantic_detail::ambiguous_number(raw) && !(id && raw.size() == 6 && !raw.starts_with("两"))) {
         if (percent) out += "百分之";
         out += raw;

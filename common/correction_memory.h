@@ -132,7 +132,10 @@ inline Terms terms(const std::string& text) {
         if ((ch >= L'a' && ch <= L'z') || (ch >= L'0' && ch <= L'9')) {
             word += ch;
         } else {
-            if (word.size() >= 3 && !stop.contains(word)) out.insert(word);
+            // Short part numbers (e.g. S3) are useful; isolated letters are not.
+            bool part = word.size()==2 && word[0]>=L'a' && word[0]<=L'z' &&
+                        word[1]>=L'0' && word[1]<=L'9';
+            if ((part || word.size() >= 3) && !stop.contains(word)) out.insert(word);
             word.clear();
         }
         bool han = (ch >= 0x3400 && ch <= 0x4DBF) || (ch >= 0x4E00 && ch <= 0x9FFF);

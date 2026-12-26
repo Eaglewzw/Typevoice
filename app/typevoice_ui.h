@@ -67,7 +67,8 @@ class MainWindow {
     void toggle_visibility();
     void shutdown();
     void set_dictation_state(UiState state, const std::string& status = "");
-    void add_entry(const HistoryEntry& entry);
+    void add_entry(const HistoryEntry& entry, std::vector<int16_t> audio);
+    void stop_playback();
     void toast(const std::string& message);
 
   private:
@@ -83,6 +84,9 @@ class MainWindow {
     void health();
     void import_wav(bool sample);
     void remove_entry(const std::string& id);
+    void toggle_playback(const std::string& id);
+    std::atomic<unsigned> playback_generation_{0};
+    std::string playing_id_;
     void run(std::function<std::function<void()>()> work);
     void init_status_notifier();
     void register_with_sni_watcher();

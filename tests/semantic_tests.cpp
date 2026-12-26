@@ -136,6 +136,20 @@ int main() {
     CHECK(!semantic_risk("我对结果不满意。", "结果未达预期。", true));
     CHECK(semantic_risk("先复述我的要求。", "开始执行。", true));
     CHECK(semantic_risk("先做一组实验。明天再做一组实验。", "明天做一组实验。", true));
+    CHECK(semantic_risk("再核对一下我的纠错记录。", "Please review my corrections."));
+    CHECK(semantic_risk("Please review my corrections.", "请检查我的纠错。"));
+    CHECK(semantic_risk("打开设置。", "Open Settings."));
+    CHECK(semantic_risk("我很满意。", "I agree."));
+    CHECK(!semantic_risk("我用FreeCAD修改图纸。", "我用 FreeCAD 修改图纸。"));
+    CHECK(!semantic_risk("Use the SPI port.", "Use the SPI port!"));
+    CHECK(semantic_risk("请打开FreeCAD。","请打开CAD。"));
+    CHECK(semantic_risk("使用FPC排线。","使用PC排线。"));
+    CHECK(!semantic_risk("用CUDA测试。","用 CUDA 测试。"));
+    CHECK(semantic_risk("芯片用S3。", "芯片用H3。"));
+    CHECK(semantic_risk("选用X5，不要T5。", "选用T5，不要X5。"));
+    CHECK(!semantic_risk("在ESP32-S3上运行。", "在 ESP32-S3 上运行。"));
+    CHECK(!semantic_risk("用X5和S3。", "用 X5 和 S3。"));
+    CHECK(semantic_risk("还要两三天。", "还要S3天。"));
     if (failures) return 1;
     std::cout << "Semantic checks passed.\n";
 }

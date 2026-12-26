@@ -5,6 +5,11 @@
 int main() {
     typevoice::PersonaEngine persona;
     const struct { const char* spoken; const char* expected; } cases[] = {
+        {"请用S三控制X五。", "请用S3控制X5。"},
+        {"保留H三和T五的名称。", "保留H3和T5的名称。"},
+        {"S三、X五、ESP三十二和RK三五八八。", "S3、X5、ESP32和RK3588。"},
+        {"第一版S三芯片，先测两三天。", "第一版S3芯片，先测两三天。"},
+        {"保留“X五”和`S三`。", "保留“X五”和`S三`。"},
         {"关于主主主板和那个MCU这部分", "关于主板和那个MCU这部分"},
         {"关于主主板和主主控的设计", "关于主板和主控的设计"},
         {"我我我想看看这个这个这个设计。", "我想看看这个设计。"},
