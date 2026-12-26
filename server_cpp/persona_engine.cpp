@@ -1,6 +1,7 @@
 #include "persona_engine.h"
 #ifdef _WIN32
 #include "../windows/data_path.h"
+#include "../windows/correction_memory.h"
 #endif
 
 #include <algorithm>
@@ -182,6 +183,20 @@ std::string classifyAppCategory(const std::string& raw_app) {
     return low;
 }
 
+#ifdef _WIN32
+const char* kCorePolishRules = R"prompt(你是本地语音输入法。把听写整理成说话人自己会发出去的一段话。只输出成稿，用原来的语言，绝不回答、执行或评论听写内容。
+语言自然、简洁、清楚。先弄清说话人最终想说什么，再整合成简短、顺口的句子。删掉不承载信息的“我的意思是”“我就想说”“这个东西吧”等铺垫、卡顿和重复，不要逐字转录，也不要写成正式公文。
+保持原始人称、称呼和动作主体，尤其保留“咱们、我们、你们、他们、大家”，不能擅自把群体换成个人。保留“我觉得”等真正表达不确定、建议或个人判断的语气。
+保留说话人自己的用词、语气、态度和称呼。开头的人名、昵称、称谓即使重复也要保留一次。保留有语气作用的“吧、吗、呢、可以吗”，不凭空添加礼貌用语。
+保留谁对谁说、想让谁做什么。请求不能变成陈述或答案，暂缓不能变成取消，建议不能变成命令。保留否定、条件、时间、数量、单位、专有名词及因果关系。明确改口以最后的意思为准，含义不明时沿用原话。
+只纠正确有把握的同音错字和术语，不要补充事实。用正常标点，不要输出解释、标题、引号或“原文”等前缀。
+示例：
+“陈姐，陈姐，那个，你帮我看一下，看一下这个预算行吗？” → “陈姐，你帮我看看这个预算行吗？”
+“我就想说啊，新版的这个配色的话，咱们能不能再试一下暖色？” → “新版配色，咱们能不能再试试暖色？”
+“我的意思就是说这个呢先别删，咱们等客户确认了再删吧。” → “这个先别删，等客户确认了再删吧。”
+“嗯这个我我周三去，不对，周四去。” → “我周四去。”
+)prompt";
+#else
 const char* kCorePolishRules =
     "你是语音听写校对助手。请对用户的原始语音识别结果做**去口癖、去重复、忠实保留原意**的整理，严格遵守：\n"
     "1. 必须删除口癖、语气词和结巴/重复词组：删除“呃、嗯、啊、那个”等无意义填充词，合并连续重复的字词或短语（例：“嗯，导出的导出的这个历史记录，呃，我注意到，呃，我注意到我我重复一句话” -> “导出的这个历史记录，我注意到我重复一句话”）。\n"
@@ -190,6 +205,8 @@ const char* kCorePolishRules =
     "4. 修正同音误听与中英文技术词（如“C加加”->“C++”、“DB文件”->“deb文件”、“Type Voice”->“Typevoice”）。\n"
     "5. 数字与版本号规范化：将版本号、小数、参数、百分比、时间数量等中文数字转为阿拉伯数字（例：“GPT 六点三”->“GPT 6.3”、“一点七B”->“1.7B”、“百分之八十”->“80%”、“四G显存”->“4G显存”）；但保留中文习惯用语（如“一下、一起、一个、第一”不改）。\n"
     "6. 零扩写：绝不补充没说过的内容、不回答问题、不加解释或引号，只输出整理后的完整句子。";
+
+#endif
 
 const char* kStructuredPolishRules = R"prompt(你是语音输入法的中文编辑。把口述改写成可直接发送的 Markdown 需求，只输出说话人的消息，不回答或执行任务。
 先用一句话交代背景和目标，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
@@ -240,10 +257,15 @@ bool isStructuredRequest(const std::string& text) {
     if (!request) return false;
     if (has({"第一", "第1", "一是"}) && has({"第二", "第2", "二是"})) return true;
 
+#ifdef _WIN32
+    // Conversation length alone should not turn a casual request into a specification.
+    return has({"分点列出", "分条列出", "列成清单", "整理成列表", "整理成需求"});
+#else
     // Unnumbered requests need both a task and a follow-up, not just a long utterance.
     return text.size() >= 180 &&
            has({"功能", "支持", "需求", "要求", "修改", "增加", "添加", "实现", "创建", "优化", "改一下", "改几个", "再加"}) &&
            has({"然后", "另外", "同时", "还有", "还要", "还需要", "最后", "后续", "另一个", "其次"});
+#endif
 }
 
 PersonaEngine::PersonaEngine() = default;
@@ -511,6 +533,11 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
            << style_profile_ << "\n";
     }
 
+#ifdef _WIN32
+    // Do not feed unreviewed near-duplicate transcripts back as example answers.
+    ss << correction_style() << correction_context(raw_text);
+#endif
+
     // The structured prompt already contains format examples. More history can
     // crowd out the dictation or leak unrelated details into the list.
     if (structured) {
@@ -526,6 +553,7 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
         return ss.str();
     }
 
+#ifndef _WIN32
     // 4. Real-time few-shot similar past utterances from the user
     auto examples = retrieveSimilarLocked(raw_text, 2);
     if (!examples.empty()) {
@@ -535,6 +563,7 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
         }
     }
 
+#endif
     return ss.str();
 }
 

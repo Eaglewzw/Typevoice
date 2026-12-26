@@ -36,9 +36,9 @@ function Install-TypevoiceModel([string]$name, [string]$source, [string]$sha256,
 }
 
 if ($Component -ne 'Asr') {
-    Install-TypevoiceModel 'Qwen3-1.7B-Q8_0.gguf' `
-        'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/' `
-        '061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a' 1834426016L
+    Install-TypevoiceModel 'Qwen3-4B-Q8_0.gguf' `
+        'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/' `
+        '8c2f07f26af9747e41988551106f149b03eb9b5cb6df636027b6bf6278473300' 4280404704L
 }
 if ($Component -ne 'Polish') {
     Install-TypevoiceModel 'qwen3-asr-1.7b-q4_1.gguf' `

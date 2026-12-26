@@ -1,0 +1,372 @@
+#pragma once
+
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace typevoice::semantic_detail {
+
+using View = std::string_view;
+using Words = std::initializer_list<View>;
+
+inline View prefix(View text, Words words) {
+    for (auto word : words)
+        if (text.starts_with(word)) return word;
+    return {};
+}
+
+inline bool has(View text, Words words) {
+    for (auto word : words)
+        if (text.find(word) != View::npos) return true;
+    return false;
+}
+
+inline View first_char(View text) {
+    size_t n = 1;
+    while (n < text.size() && (text[n] & 0xc0) == 0x80) ++n;
+    return text.substr(0, n);
+}
+
+inline View skip_fillers(View text) {
+    while (!text.empty()) {
+        auto word = prefix(text, {"嗯","呃","啊","哎","诶","那个","，",",","、","。","！","!"," ","\n","\t"});
+        if (word.empty()) break;
+        text.remove_prefix(word.size());
+    }
+    return text;
+}
+
+// Match the opening address, never an unrelated mention later in the message.
+inline View address(View text) {
+    text = skip_fillers(text);
+    auto title = prefix(text, {"老师","师傅","老板","经理","主任","领导","同学","同事们","朋友们","大家好"});
+    if (!title.empty()) return title;
+    const auto first = first_char(text);
+    if (first.size() != 3 || has("我你您他她这那先把就请能是要在和给", {first})) return {};
+    auto rest = text.substr(first.size());
+    const auto second = first_char(rest);
+    if (second.size() != 3) return {};
+    if (first == "周" && has("一二三四五六日天", {second})) return {};
+    constexpr View surnames = "赵钱孙李周吴郑王冯陈蒋沈韩杨朱秦许何吕张孔曹严华金魏陶姜谢邹苏潘范彭鲁马方任袁柳唐薛雷贺罗郝安于傅齐康伍余顾孟黄萧肖尹姚汪毛米戴宋熊董梁杜阮蓝贾江郭林钟徐邱高夏蔡田胡霍程陆丁邓曾叶白龙廖石崔段卢赖谭";
+    if ((first == "老" || first == "小" || first == "阿") && surnames.find(second) != View::npos)
+        return text.substr(0, first.size() + second.size());
+    for (int i = 0; i < 2; ++i) {
+        title = prefix(rest, {"经理","总监","老师","主任","教授","医生","同学","师傅","师兄","师姐","先生","女士","总","哥","姐","叔"});
+        if (!title.empty()) return text.substr(0, text.size() - rest.size() + title.size());
+        auto ch = first_char(rest);
+        if (ch.size() != 3 || !prefix(rest, {"，","。","！","、"}).empty()) break;
+        rest.remove_prefix(ch.size());
+        auto name = text.substr(0, text.size() - rest.size());
+        if (surnames.find(first) != View::npos &&
+            (!prefix(rest, {"，",",","！","!","、"}).empty() || rest.starts_with(name))) return name;
+    }
+    return {};
+}
+
+inline View after_calls(View text, View name) {
+    while (!name.empty()) {
+        auto next = skip_fillers(text);
+        if (!next.starts_with(name)) break;
+        text = next.substr(name.size());
+    }
+    return text;
+}
+
+inline bool request_lost(View raw, View edited) {
+    // Group common paraphrases. A question alone can lose the requested action.
+    // A group decision must not be turned into a promise by one speaker.
+    for (auto who : {"咱们", "咱俩", "咱几个", "我们", "你们", "他们", "她们", "大家"})
+        if (raw.find(who) != View::npos && edited.find(who) == View::npos) return true;
+    if (has(raw, {"先别", "先不要", "暂时不", "暂时先不", "暂不", "暂时先别"}) &&
+        !has(edited, {"先", "暂", "稍后", "等到", "以后再", "之后再"})) return true;
+    // Asking how much was spent and asking how much remains are different.
+    auto usage = [](View s) { return has(s, {"用了","用掉","用去","已用","消耗","花了","花掉","支出","使用了","用量"}); };
+    auto remaining = [](View s) { return has(s, {"剩余","还剩","剩下","剩多少","还余","还剩下"}); };
+    if ((usage(raw) && !usage(edited) && remaining(edited)) ||
+        (remaining(raw) && !remaining(edited) && usage(edited))) return true;
+    if (has(raw, {"多少","几个","几份","多少钱"}) &&
+        !has(edited, {"多少","几","多大","多长","多高","多远"})) return true;
+    static const Words groups[] = {
+        {"展示","展现","显示","给我看","给大家看","演示","亮一下","秀一下","让我看"},
+        {"发送","发给","发我","发一下","发下","传给","传我","发过来"},
+        {"核实","确认","核对","检查"},
+        {"解释","说明","说一下","说说","讲一下","讲讲"},
+        {"删除","删掉","移除","删一下","清除"}
+    };
+    for (auto group : groups) {
+        if (has(raw, group) && !has(edited, group)) return true;
+    }
+    return false;
+}
+
+inline bool reversed_steps(View raw, View edited) {
+    const size_t start = raw.find("先");
+    if (start == View::npos) return false;
+    raw = raw.substr(start + View("先").size());
+    auto split = raw.find("再");
+    if (split == View::npos) split = raw.find("然后");
+    if (split == View::npos) return false;
+    const bool ordered = has(edited, {"先","再","然后","之后","以后","后","之前","接着","随后","最后"});
+    if (!ordered) return true;
+    // Check only actions we can identify in both steps.
+    auto action = [](View step) {
+        step = skip_fillers(step);
+        if (!step.empty() && step.front() >= 'a' && step.front() <= 'z')
+            return step.substr(0, step.find_first_not_of("abcdefghijklmnopqrstuvwxyz"));
+        if (step.size() < 6 || first_char(step).size() != 3 || first_char(step.substr(3)).size() != 3)
+            return View{};
+        return step.substr(0,6);
+    };
+    const auto a = action(raw.substr(0, split));
+    const auto b = action(raw.substr(split + prefix(raw.substr(split), {"再","然后"}).size()));
+    if (a.empty() || b.empty() || a == b || has(edited, {"之前","以前"})) return false;
+    auto first = edited.find(a), second = edited.find(b);
+    return first != View::npos && second < first && edited.rfind(a) == first && edited.rfind(b) == second;
+}
+
+inline bool digit(char c) { return c >= '0' && c <= '9'; }
+inline bool letter(char c) { return c >= 'a' && c <= 'z'; }
+
+// Read digit strings (including phone numbers) without a fixed numeric limit.
+// Only place-value notation uses arithmetic, bounded to ordinary Chinese counts.
+inline std::string number(View& s) {
+    std::string digits;
+    unsigned long long group = 0, total = 0;
+    while (!s.empty()) {
+        auto ch = first_char(s);
+        constexpr View numerals = "零一二三四五六七八九";
+        auto p = numerals.find(ch);
+        if (digit(s.front())) digits += s.front();
+        else if (ch == "两") digits += '2';
+        else if (ch == "〇") digits += '0';
+        else if (p != View::npos) digits += char('0' + p / 3);
+        else {
+            if (s.starts_with("千克") || s.starts_with("千米")) break;
+            unsigned unit = ch == "十" ? 10u : ch == "百" ? 100u : ch == "千" ? 1000u : ch == "万" ? 10000u : 0u;
+            if (!unit || (unit > 10 && digits.empty() && !group) || digits.size() > 8) break;
+            unsigned long long n = digits.empty() && !group ? 1 : 0;
+            for (char d : digits) n = n * 10 + static_cast<unsigned>(d - '0');
+            if (unit == 10000) {
+                total += (group + n) * unit;
+                group = 0;
+            } else group += n * unit;
+            digits.clear();
+        }
+        s.remove_prefix(ch.size());
+    }
+    if (!group && !total) return digits;
+    if (digits.size() > 8) return std::to_string(total + group) + digits;
+    unsigned n = 0;
+    for (char d : digits) n = n * 10 + static_cast<unsigned>(d - '0');
+    return std::to_string(total + group + n);
+}
+
+inline int english_number(View word) {
+    constexpr View names[] = {"zero","one","two","three","four","five","six","seven","eight","nine",
+                              "ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen",
+                              "seventeen","eighteen","nineteen","twenty","thirty","forty","fifty",
+                              "sixty","seventy","eighty","ninety"};
+    int i = 0;
+    for (auto name : names) {
+        if (word == name) return i < 20 ? i : (i - 18) * 10;
+        ++i;
+    }
+    return -1;
+}
+
+struct Facts {
+    std::vector<std::string> values;
+    bool negative = false, conditional = false, exception = false, percent = false;
+    bool deferred = false, cancelled = false;
+    bool operator==(const Facts&) const = default;
+};
+
+inline View unit_after(View s) {
+    while (s.starts_with(' ')) s.remove_prefix(1);
+    if (!prefix(s, {"小时","个小时","hours","hour"}).empty()) return "h";
+    if (!prefix(s, {"分钟","minutes","minute"}).empty()) return "min";
+    if (!prefix(s, {"毫秒","milliseconds"}).empty()) return "ms";
+    if (!prefix(s, {"秒","seconds","second"}).empty()) return "s";
+    if (!prefix(s, {"公斤","千克","kg"}).empty()) return "kg";
+    if (!prefix(s, {"公里","千米","km"}).empty()) return "km";
+    if (!prefix(s, {"美元","dollars","usd"}).empty()) return "usd";
+    if (!prefix(s, {"块钱","元","人民币","块"}).empty()) return "元";
+    return prefix(s, {"克","米","斤","毫升","升","厘米","毫米"});
+}
+
+inline Facts facts(View s) {
+    Facts result;
+    auto& values = result.values;
+    bool line_start = true;
+    bool after_colon = false;
+    while (!s.empty()) {
+        auto token = first_char(s);
+        if (letter(s.front())) {
+            size_t n = 1;
+            while (n < s.size() && (letter(s[n]) || s[n] == '\'')) ++n;
+            token = s.substr(0, n);
+        } else if (auto w = prefix(s, {"百分之","一方面","一下","一起","一直","一点儿","一样","一定","一会","一些","一致","一般","统一","唯一",
+                                        "禁止","无需","不错","不过","不但","不仅","不管","不论","不好意思","差不多","特别","区别","分别","个别","识别","级别","类别","告别",
+                                        "如果","要是","假如","只要","只有","除非","否则","暂缓","推迟","延期","暂停","稍后","取消",
+                                        "今天","昨天","明天","后天","前天","上午","早上","下午","晚上","今晚","明早","明晚","中午",
+                                        "下周","本周","这周","上周","星期","礼拜","下月","本月","下个月","小时","分钟","公斤","千克"});
+                   !w.empty()) token = w;
+        else if (auto n = number(s); !n.empty()) {
+            // Markdown list indices are formatting, not dictated quantities.
+            if (line_start && !prefix(s, {". ",") ","、"}).empty()) {
+                line_start = false;
+                continue;
+            }
+            line_start = false;
+            if (n == "00" && after_colon) { after_colon = false; continue; }
+            after_colon = false;
+            if (!values.empty() && (values.back() == "pm" || values.back() == "am") &&
+                n.size() <= 2 && !prefix(s, {"点",":","：","时"}).empty()) {
+                auto hour = std::stoi(n);
+                if (hour >= 1 && hour <= 12) {
+                    if (values.back() == "pm" && hour < 12) n = std::to_string(hour + 12);
+                    values.pop_back();
+                }
+            }
+            if (n.size() == 2 && n.front() == '0') n.erase(0, 1);
+            n += unit_after(s);
+            values.push_back(n);
+            if (s.starts_with("点半")) values.emplace_back("30");
+            continue;
+        }
+        s.remove_prefix(token.size());
+        after_colon = token == ":" || token == "：";
+        if (token == "\n") line_start = true;
+        else if (token != " " && token != "\t") line_start = false;
+
+        if (token == "不" || token == "没" || token == "别" || token == "勿" || token == "禁止" || token == "无需" ||
+            token == "never" || token == "not" || token == "no" || token == "cannot" || token.ends_with("n't"))
+            result.negative = true;
+        if (token == "如果" || token == "若" || token == "假如" || token == "要是" || token == "只要" ||
+            token == "只有" || token == "if") result.conditional = true;
+        if (token == "除非" || token == "否则" || token == "unless") result.exception = true;
+        if (token == "百分之" || token == "%" || token == "％" || token == "percent") result.percent = true;
+        if (token == "暂缓" || token == "推迟" || token == "延期" || token == "暂停" || token == "稍后" ||
+            token == "delay" || token == "postpone") result.deferred = true;
+        if (token == "取消" || token == "cancel") result.cancelled = true;
+
+        if (token == "今晚" || token == "明晚" || token == "明早") {
+            values.emplace_back(token == "今晚" ? "今天" : "明天");
+            values.emplace_back(token == "明早" ? "am" : "pm");
+        } else if (token == "上午" || token == "早上" || token == "am") values.emplace_back("am");
+        else if (token == "下午" || token == "晚上" || token == "pm") values.emplace_back("pm");
+        else if (token == "星期" || token == "礼拜" || token == "周") {
+            values.emplace_back("周");
+            if (s.starts_with("天") || s.starts_with("日")) values.emplace_back("7");
+        }
+        else if (token == "这周") values.emplace_back("本周");
+        else if (token == "下个月") values.emplace_back("下月");
+        else if (token == "today") values.emplace_back("今天");
+        else if (token == "tomorrow") values.emplace_back("明天");
+        else if (token == "昨天" || token == "今天" || token == "明天" || token == "后天" || token == "前天" ||
+                 token == "中午" || token == "下周" || token == "本周" || token == "上周" ||
+                 token == "下月" || token == "本月") values.emplace_back(token);
+        else if (int n = english_number(token); n >= 0) {
+            if (n >= 20 && !s.empty() && (s[0] == ' ' || s[0] == '-')) {
+                size_t end = 1;
+                while (end < s.size() && letter(s[end])) ++end;
+                if (auto d = english_number(s.substr(1,end-1)); d > 0 && d < 10) {
+                    n += d;
+                    s.remove_prefix(end);
+                }
+            }
+            values.emplace_back(std::to_string(n) + std::string(unit_after(s)));
+        }
+    }
+    return result;
+}
+
+// Keep facts in earlier clauses. In "明天上午九点，不对，下午三点"
+// the hour is withdrawn, but the day still applies.
+inline void apply_correction(std::string& source) {
+    View text = source;
+    for (View marker : {"不对","说错了","我改口","哦不","不是，","改成","i mean "}) {
+        auto pos = text.rfind(marker);
+        if (!pos || pos == View::npos) continue;
+        auto next = skip_fillers(text.substr(pos + marker.size()));
+        if (next.empty()) continue;
+        auto before = text.substr(0, pos);
+        auto trim = [](View& s) {
+            for (View p : {"，",",","。"," ","、"})
+                if (s.ends_with(p)) { s.remove_suffix(p.size()); return true; }
+            return false;
+        };
+        while (trim(before)) {}
+        size_t begin = 0;
+        for (View p : {"，",",","。","；",";","\n"}) {
+            auto at = before.rfind(p);
+            if (at != View::npos && at + p.size() > begin) begin = at + p.size();
+        }
+        auto old = before.substr(begin);
+        if (old.empty()) continue;
+        // Don't mistake a statement such as "这个结果不对" for a retraction.
+        if (marker == "不对" && before.size() == pos && facts(old).values.empty()) continue;
+        if (marker == "改成" && (before.size() == pos || facts(old).values.empty())) continue;
+        for (View day : {"今天","明天","后天","昨天","前天"}) {
+            if (old.starts_with(day) && !has(next, {"今天","明天","后天","昨天","前天","明早","明晚","今晚","周","星期"}))
+                begin += day.size();
+        }
+        source.erase(begin, source.size() - next.size() - begin);
+        break;
+    }
+}
+
+}  // namespace typevoice::semantic_detail
+
+namespace typevoice {
+
+inline std::string collapse_address(const std::string& text) {
+    using namespace semantic_detail;
+    auto name = address(text);
+    if (name.empty()) return text;
+    auto rest = after_calls(text, name);
+    auto once = skip_fillers(text).substr(name.size());
+    if (rest.size() == once.size()) return text;
+    return std::string(name) + std::string(rest);
+}
+
+// Remove a stand-alone introductory filler clause only when a full message
+// follows it. Keep opinions ("我觉得"), conditionals and quoted speech intact.
+inline std::string prepare_dictation(const std::string& raw) {
+    using namespace semantic_detail;
+    const auto text = collapse_address(raw);
+    auto clause = skip_fillers(text);
+    if (clause.starts_with("就是")) clause.remove_prefix(View("就是").size());
+    if (clause.starts_with("我我")) clause.remove_prefix(View("我").size());
+    auto lead = prefix(clause, {"我的意思就是说", "我的意思是", "我就是想说", "我想说的是", "我就想说", "我想说"});
+    if (lead.empty()) return text;
+    auto rest = clause.substr(lead.size());
+    auto tail = prefix(rest, {"啊", "呢", "嘛", "呀"});
+    rest.remove_prefix(tail.size());
+    if (prefix(rest, {"，", ",", "、"}).empty()) return text;
+    rest.remove_prefix(first_char(rest).size());
+    if (rest.size() < 18 || !prefix(rest, {"但", "可是", "却", "如果", "“", "不是"}).empty()) return text;
+    return std::string(rest);
+}
+
+// This is a reason to ask for a second review, not a text replacement rule.
+inline bool semantic_risk(const std::string& raw, const std::string& polished) {
+    using namespace semantic_detail;
+    if (raw == polished) return false;
+    if (polished.empty()) return !raw.empty();
+    auto lower = [](std::string s) {
+        for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return s;
+    };
+    auto source = lower(raw), target = lower(polished);
+    apply_correction(source);
+    auto name = address(source);
+    if (!name.empty() && !skip_fillers(target).starts_with(name)) return true;
+    auto a = after_calls(source, name);
+    auto b = after_calls(target, name);
+    if (!skip_fillers(a).empty() && skip_fillers(b).empty()) return true;
+    return facts(a) != facts(b) || reversed_steps(a, b) || request_lost(a, b);
+}
+
+}  // namespace typevoice

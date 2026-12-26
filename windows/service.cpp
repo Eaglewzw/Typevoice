@@ -53,6 +53,7 @@ void Service::stop() {
         polisher_ = nullptr;
     }
     polish_backend_.clear();
+    polish_model_.clear();
     if (process_) {
         WaitForSingleObject(process_, 3000);
         CloseHandle(process_);
@@ -106,7 +107,7 @@ std::wstring Service::launch_polisher(bool enabled) {
         model = fs::absolute(path, ec);
     } else {
         for (auto base : {data_directory(), program_dir()}) {
-            model = base / L"models" / L"Qwen3-1.7B-Q8_0.gguf";
+            model = base / L"models" / L"Qwen3-4B-Q8_0.gguf";
             if (fs::is_regular_file(model, ec)) break;
         }
     }
@@ -116,11 +117,12 @@ std::wstring Service::launch_polisher(bool enabled) {
         return disabled;
 
     // Port zero lets the OS allocate a private port. The ASR server discovers it by PID.
-    std::wstring args = L"--host 127.0.0.1 --port 0 --offline --no-ui --no-slots --alias qwen3-1.7b "
-                        L"--ctx-size 4096 --parallel 1 --reasoning off --reasoning-budget 0 --fit off ";
+    std::wstring args = L"--host 127.0.0.1 --port 0 --offline --no-ui --no-slots --alias qwen3-4b "
+                        L"--ctx-size 8192 --parallel 1 --reasoning off --reasoning-budget 0 --fit off ";
     args += gpu_process_ ? L"--device Vulkan0 --gpu-layers 99" : L"--device none --gpu-layers 0";
     polisher_ = spawn(exe, model, args + L" --api-key " + key);
     if (!polisher_) return disabled;
+    polish_model_ = model.filename() == L"Qwen3-4B-Q8_0.gguf" ? "Qwen3-4B" : "自定义模型";
     polish_backend_ = gpu_process_ ? "Vulkan" : "CPU";
     return L" --polish-pid " + std::to_wstring(GetProcessId(polisher_)) + L" --polish-key " + key;
 }
@@ -159,7 +161,8 @@ struct InternetHandle {
 bool request(int port, const wchar_t* path, const void* data, DWORD size, bool audio, std::string& body) {
     InternetHandle session{WinHttpOpen(L"Typevoice", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
     if (!session.value) return false;
-    WinHttpSetTimeouts(session.value, 1000, 1000, 3000, audio ? 300000 : 2000);
+    int read_timeout = audio ? 300000 : (wcscmp(path, L"/repolish") == 0 ? 40000 : 2000);
+    WinHttpSetTimeouts(session.value, 1000, 1000, 3000, read_timeout);
     InternetHandle conn{WinHttpConnect(session.value, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0)};
     if (!conn.value) return false;
     InternetHandle req{WinHttpOpenRequest(conn.value, size ? L"POST" : L"GET", path, nullptr, nullptr, nullptr, 0)};

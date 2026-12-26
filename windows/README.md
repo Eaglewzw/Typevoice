@@ -27,7 +27,7 @@
 | MinGW-w64 | 64 位 GCC、G++ 和 Ninja，均加入 `PATH` | 脚本下载并校验 Vulkan 编译工具，CMake 需能解压 zstd |
 | Visual Studio 2022 | 工作负载“使用 C++ 的桌面开发”和 Windows SDK | 安装 x64 Vulkan SDK，重新打开 PowerShell，确认 `$env:VULKAN_SDK` 指向 SDK 目录 |
 
-首次构建需要联网获取固定版本的 qwen3-asr.cpp、ggml、WebView2 SDK 及 llama.cpp b13718 运行时。首次下载两份模型另需约 4.33 GB 磁盘空间。仅运行现有程序无需安装编译器或 Vulkan SDK。
+首次构建需要联网获取固定版本的 qwen3-asr.cpp、ggml、WebView2 SDK 及 llama.cpp b13718 运行时。首次下载两份模型另需约 6.78 GB 磁盘空间。仅运行现有程序无需安装编译器或 Vulkan SDK。
 
 ## 编译
 
@@ -80,7 +80,7 @@ ctest --test-dir build/windows -C Release --output-on-failure
 Get-ChildItem .\dist\windows-x64
 ```
 
-三项测试无需模型。最终程序在 `dist\windows-x64`，该目录包含桌面应用、CPU 识别服务、WebView2 加载器、样例、下载脚本和 `llama` 子目录。GPU 构建还会生成 `typevoice-server-vulkan.exe`。请从这个目录启动程序，避免漏掉运行时文件。
+五项测试无需模型。最终程序在 `dist\windows-x64`，该目录包含桌面应用、CPU 识别服务、WebView2 加载器、样例、下载脚本和 `llama` 子目录。GPU 构建还会生成 `typevoice-server-vulkan.exe`。请从这个目录启动程序，避免漏掉运行时文件。
 
 ## 安装与更新
 
@@ -100,7 +100,7 @@ Start-Process .\dist\Typevoice-Setup-x64.exe -Wait
 | 用途 | 权重文件 | 约占空间 | 何时需要 |
 | --- | --- | --- | --- |
 | [Qwen3-ASR 语音识别](https://huggingface.co/Jaffe2718/Qwen3-ASR-GGUF) | `qwen3-asr-1.7b-q4_1.gguf` | 2.50 GB | 所有听写和音频转写 |
-| [Qwen3 语言润色](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) | `Qwen3-1.7B-Q8_0.gguf` | 1.83 GB | 内置 llama.cpp 自动润色 |
+| [Qwen3 语言润色](https://huggingface.co/Qwen/Qwen3-4B-GGUF) | `Qwen3-4B-Q8_0.gguf` | 4.28 GB | 内置 llama.cpp 自动润色 |
 
 在同一个 PowerShell 窗口中，先按安装方式选择一行设置 `$scriptPath`，再运行下面的下载命令。
 
@@ -110,7 +110,7 @@ Start-Process .\dist\Typevoice-Setup-x64.exe -Wait
 | 源码版，当前目录为仓库根目录 | `$scriptPath = ".\packaging\download_model.ps1"` |
 | 便携版，当前目录为程序目录 | `$scriptPath = ".\download_model.ps1"` |
 
-首次使用运行第一条即可。只缺一份模型时，选择对应的单独下载命令。
+从旧版升级时，请运行 `-Component Polish` 下载 Qwen3-4B。原 1.7B 语言模型可保留，语音识别仍使用 Qwen3-ASR-1.7B。首次使用运行第一条即可。只缺一份模型时，选择对应的单独下载命令。
 
 ```powershell
 # 下载并校验两个模型
@@ -136,7 +136,7 @@ $program = "$env:LOCALAPPDATA\Programs\Typevoice"
 $models = "D:\Typevoice\models"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$program\download_model.ps1" -ModelDirectory $models
 $env:QWEN3_ASR_MODEL = "$models\qwen3-asr-1.7b-q4_1.gguf"
-$env:TYPEVOICE_POLISH_MODEL = "$models\Qwen3-1.7B-Q8_0.gguf"
+$env:TYPEVOICE_POLISH_MODEL = "$models\Qwen3-4B-Q8_0.gguf"
 Start-Process "$program\typevoice.exe"
 ```
 
@@ -149,7 +149,7 @@ Start-Process "$program\typevoice.exe"
 | 侧栏显示 | 含义 |
 | --- | --- |
 | **Qwen3-ASR · GPU · Vulkan** | 语音识别服务已使用 Vulkan |
-| **Qwen3-1.7B · GPU · 润色** | 内置 llama.cpp 的 GPU 润色服务已就绪 |
+| **Qwen3-4B · GPU · 润色** | 内置 llama.cpp 的 GPU 润色服务已就绪 |
 | **CPU** | 对应模型正在使用处理器。关闭 GPU 加速后，两个内置模型均使用 CPU |
 | **润色未就绪** | 即使语音识别可用，当前也可能只输出识别文本 |
 
@@ -163,7 +163,7 @@ GPU 识别服务启动失败或退出时，客户端会尝试启动 CPU 服务�
 
 在 **偏好设置 → 自动润色** 打开开关，等待服务重启。此功能默认开启。Typevoice 会自动启动 `llama\llama-server.exe`，通过本机回环地址处理识别文本，无需手动启动模型服务或提供云端 API 密钥。
 
-语音识别完成后，程序应用词典规则，使用与 Linux 版共享的提示词和场景规则处理口头语、重复及自我纠正，最后再将结果输入原来的输入框。可在 **词典** 添加专有名词或设置替换规则。
+语音识别完成后，程序应用词典规则，再由 Qwen3-4B 整理语序、合并口头重复，保留说话人的语气。比如连续叫了两遍“李姐”，输出时保留一次称呼。如果润色疑似漏掉称呼、请求、否定、条件，或改变时间和数量，程序会根据原文再校对一次。复核仍有风险时保留原文，可能已合并重复称呼或应用词典。自动校对不能保证每次都理解复杂的上下文，发出重要消息前请核对。
 
 | 示例 | 内容 |
 | --- | --- |
@@ -173,6 +173,17 @@ GPU 识别服务启动失败或退出时，客户端会尝试启动 CPU 服务�
 在 **历史记录** 中查看每条结果的状态。**已润色** 表示模型已返回可用结果，文字可能与原文相同。文字有变化时，可展开 **查看识别原文** 核对人名、时间和数字。极短文本会跳过润色。长录音可能分段处理，某段超时或返回空内容时会保留该段识别结果。
 
 如果只需要语音识别，可关闭 **自动润色**。已有兼容服务的用户也可在启动前设置 `TYPEVOICE_POLISH_PORT`，程序会改用本机指定端口上的 `/v1/chat/completions`。值为 `0` 会禁用润色。要恢复内置服务，请移除该变量并完全退出后重启程序。
+
+## 纠错和个人记忆
+
+1. 在首页最近记录或 **历史记录** 中点击 **纠错**。可以同时核对原始识别、首次输出和可编辑的定稿。
+2. 若首次润色漏了内容，点击 **从原文润色**。自己动笔修改后，**重新润色** 会按编辑框当前内容处理。预览可以撤销，也可以随时 **还原原文**。
+3. 修改为你平时会说的话。保留 **用于个人纠错记忆** 可以让后续听写参考这条定稿。若只是这一次要改，取消勾选即可。固定的术语误识别可另选 **同时加入词典**，核对替换词对。
+4. 点击 **保存纠错** 或按 **Ctrl+Enter**，按 **Esc** 取消。保存更新历史记录，不改动已经输入到其他软件的内容。要使用修正版，可从历史记录复制。
+
+自动润色开启且服务可用时，足够具体的整句原文完全相同，可直接复用最近的人工定稿。短句不会直接套用。相似表达最多参考两条相关示例。系统从最近最多 30 条有效记忆中统计精简程度、句尾语气和标点偏好，有至少三条且占三分之二时才采用该偏好。模型权重不会被改写。
+
+纠错对照以明文保存在 `%LOCALAPPDATA%\Typevoice\corrections\corrections.jsonl`，与原始历史分开。重新打开某条纠错，取消记忆选项并保存，可停止将其用作纠错示例，仍会保留历史修正版。如曾另外加入词典，需要在 **词典** 页面单独移除对应规则。
 
 ## 首次听写
 

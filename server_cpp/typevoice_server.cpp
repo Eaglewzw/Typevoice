@@ -5,6 +5,8 @@
 #include "httplib.h"
 #ifdef _WIN32
 #include "../windows/server_ready.h"
+#include "../windows/correction_memory.h"
+#include "../windows/semantic_guard.h"
 #include <iphlpapi.h>
 #include <future>
 #endif
@@ -131,7 +133,11 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     cli.set_read_timeout(12, 0);
 
     std::string payload =
+#ifdef _WIN32
+        std::string(polish_pid ? "{\"model\":\"qwen3-4b\"," : "{\"model\":\"qwen3-1.7b\",") +
+#else
         std::string("{\"model\":\"qwen3-1.7b\",") +
+#endif
         (structured ? "\"temperature\":0," : "\"temperature\":0.1,") +
         "\"top_p\":0.8,"
         "\"max_tokens\":" + std::to_string(max_tokens) + ","
@@ -150,18 +156,36 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     return strip_think_tags(extract_openai_content(res->body));
 }
 
+enum class Polish { Failed, Applied, Reviewed, Protected };
+
+const char* polish_status(Polish result) {
+    switch (result) {
+        case Polish::Applied: return "applied";
+        case Polish::Reviewed: return "reviewed";
+        case Polish::Protected: return "protected";
+        default: return "failed";
+    }
+}
+
 std::string polish_with_local_llm(const std::string& polish_host, int polish_port,
                                   const typevoice::PersonaEngine& persona,
                                   const std::string& raw_text,
-                                  const std::string& active_app, bool& applied) {
-    applied = false;
+                                  const std::string& active_app, Polish& status) {
+    status = Polish::Failed;
     if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
         return raw_text;
     }
 
     const bool structured = typevoice::isStructuredRequest(raw_text);
     std::string sys_prompt = persona.buildSystemPrompt(raw_text, active_app);
+#ifdef _WIN32
+    // A repeated salutation is meaningful even when the speaker stutters.
+    const auto source = typevoice::prepare_dictation(raw_text);
+    std::string input = source;
+    sys_prompt += "\n本次听写的内容高于历史习惯和示例。保留句首称呼一次，不得省略请求的动作或改动事实。";
+#else
     std::string input = raw_text;
+#endif
     if (structured) {
         // Only disambiguate this ASR homophone in a UI correction request.
         if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
@@ -173,12 +197,36 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         }
         input = "原文：" + input + "\n改写：";
     }
-    std::string cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", 512, structured);
-    // Safety guard against empty or runaway expansion
-    if (cleaned.empty() || cleaned.size() > raw_text.size() * 2 + 64) {
-        return raw_text;
+#ifdef _WIN32
+    const int limit = std::clamp(static_cast<int>(raw_text.size()), 512, 2048);
+#else
+    const int limit = 512;
+#endif
+    auto acceptable = [&](const std::string& text) {
+        return !text.empty() && text.size() <= raw_text.size() * 2 + 64;
+    };
+    auto cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", limit, structured);
+    if (!acceptable(cleaned)) return raw_text;
+#ifdef _WIN32
+    cleaned = typevoice::collapse_address(cleaned);
+    if (typevoice::semantic_risk(source, cleaned)) {
+        // Retry from the source, without the rejected draft or historical examples.
+        // Never allow a second unsafe draft through to SendInput.
+        const std::string review = "你是听写校对员。严格保留原意，只做最少的口语整理。"
+            "保留开头的称呼一次、请求的动作、疑问和语气。不要改换人称，保留原有的咱们、我们、你们等主语。保留时间、数字、条件、否定、暂缓和先后关系。"
+            "去除无意义的填充词和结巴，若明确改口只采用最后的内容。"
+            "禁止回答、扩写或概括。仅输出原语言成稿。";
+        auto retry = typevoice::collapse_address(
+            call_local_llm(polish_host, polish_port, review, source + " /no_think", limit, true));
+        if (!acceptable(retry) || typevoice::semantic_risk(source, retry)) {
+            status = Polish::Protected;
+            return source;
+        }
+        status = Polish::Reviewed;
+        return retry;
     }
-    applied = true;
+#endif
+    status = Polish::Applied;
     return cleaned;
 }
 
@@ -309,7 +357,7 @@ std::string persona_to_json(const typevoice::PersonaSnapshot& snap) {
 }
 
 void print_usage(const char* prog) {
-    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3-1.7B Personal Polisher)\n\n"
+    std::cout << "Typevoice Pure C++ Inference Server (qwen3-asr.cpp + Qwen3 Personal Polisher)\n\n"
               << "Usage: " << prog << " [options]\n"
               << "  -m, --model <path>     Path to Qwen3-ASR GGUF model\n"
               << "  --host <host>          Bind host (default: 127.0.0.1)\n"
@@ -505,11 +553,13 @@ int main(int argc, char** argv) {
             return;
         }
         std::string pre = persona.applyUserReplacements(input);
-        bool applied = false;
-        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app, applied);
+        Polish outcome{};
+        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, active_app, outcome);
+        bool applied = outcome == Polish::Applied || outcome == Polish::Reviewed;
         polished = persona.applyUserReplacements(polished);
         res.set_content("{\"text\":\"" + json_escape(polished) + "\",\"polish_applied\":" +
-                        (applied ? "true}" : "false}"), "application/json");
+                        (applied ? "true" : "false") + ",\"polish_status\":\"" + polish_status(outcome) + "\"}",
+                        "application/json");
     });
 
     svr.Post("/transcribe", [&](const httplib::Request& req, httplib::Response& res) {
@@ -591,6 +641,16 @@ int main(int argc, char** argv) {
             pieces.push_back(std::move(chunk_raw));
         }
 
+#ifdef _WIN32
+        // Only replay a user-approved edit on a full transcript match, never
+        // on one matching fragment of a different, longer utterance.
+        std::string remembered;
+        if (do_polish && polish_port > 0 && !raw_text.empty()) {
+            remembered = typevoice::exact_correction(raw_text);
+            if (!remembered.empty()) pieces.clear();
+            else if (pieces.size() > 1 && raw_text.size() <= 3600) pieces = {raw_text};
+        }
+#else
         // VAD boundaries often separate an instruction from its correction.
         // Keep ordinary dictation and texts too long for a 512-token reply chunked.
         constexpr size_t kMaxJoinedBytes = 1350;
@@ -598,18 +658,31 @@ int main(int argc, char** argv) {
             typevoice::isStructuredRequest(raw_text)) {
             pieces = {raw_text};
         }
+#endif
         std::string final_text;
-        size_t polished = 0, attempted = 0;
+        size_t polished = 0, attempted = 0, guarded = 0, reviewed = 0;
         for (const auto& piece : pieces) {
             std::string text = persona.applyUserReplacements(piece);
             if (do_polish && polish_port > 0 && text.size() >= 4) {
                 ++attempted;
-                bool applied = false;
-                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app, applied);
-                if (applied) ++polished;
+                Polish outcome{};
+                text = polish_with_local_llm(polish_host, polish_port, persona, text, active_app, outcome);
+                if (outcome == Polish::Protected) ++guarded;
+                if (outcome == Polish::Reviewed) ++reviewed;
+                if (outcome == Polish::Applied || outcome == Polish::Reviewed) ++polished;
             }
             append_chunk_text(final_text, persona.applyUserReplacements(text));
         }
+
+        const char* status = !attempted ? "skipped" : guarded == attempted ? "protected"
+                           : !polished ? "failed" : polished < attempted ? "partial"
+                           : reviewed ? "reviewed" : "applied";
+#ifdef _WIN32
+        if (!remembered.empty()) {
+            final_text = std::move(remembered);
+            status = "memory";
+        }
+#endif
 
         // Continuously learn from user's utterances in the background
         if (!final_text.empty()) {
@@ -619,14 +692,12 @@ int main(int argc, char** argv) {
         double elapsed_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - t0).count();
 
-        const char* polish_status = !attempted ? "skipped" : !polished ? "failed"
-                                  : polished == attempted ? "applied" : "partial";
         char num_buf[128];
         std::snprintf(num_buf, sizeof(num_buf), ",\"audio_sec\":%.2f,\"elapsed_ms\":%.1f}", audio_sec, elapsed_ms);
         std::string body = "{\"language\":\"" + json_escape(lang)
                          + "\",\"text\":\"" + json_escape(final_text)
                          + "\",\"raw_text\":\"" + json_escape(raw_text) + "\""
-                         + ",\"polish_status\":\"" + polish_status + "\""
+                         + ",\"polish_status\":\"" + status + "\""
                          + num_buf;
         res.set_content(body, "application/json");
     });

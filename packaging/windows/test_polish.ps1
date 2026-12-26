@@ -32,7 +32,7 @@ try {
 
     # Isolate settings, persona and history while reusing only the installed models.
     if (!$asr) { $env:QWEN3_ASR_MODEL = "$original\Typevoice\models\qwen3-asr-1.7b-q4_1.gguf" }
-    if (!$polish) { $env:TYPEVOICE_POLISH_MODEL = "$original\Typevoice\models\Qwen3-1.7B-Q8_0.gguf" }
+    if (!$polish) { $env:TYPEVOICE_POLISH_MODEL = "$original\Typevoice\models\Qwen3-4B-Q8_0.gguf" }
     $env:LOCALAPPDATA = $work
     $env:TYPEVOICE_POLISH_PORT = '0'
     $raw = Invoke-TypevoiceSample 'raw.txt'

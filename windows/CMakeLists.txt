@@ -75,3 +75,8 @@ add_executable(typevoice-alt-tests alt_key_tests.cpp hud.cpp)
 target_compile_definitions(typevoice-alt-tests PRIVATE UNICODE _UNICODE)
 target_link_libraries(typevoice-alt-tests PRIVATE gdiplus gdi32 ole32)
 add_test(NAME windows-alt COMMAND typevoice-alt-tests)
+
+foreach(suite IN ITEMS correction semantic)
+    add_executable(typevoice-${suite}-tests ${suite}_tests.cpp)
+    add_test(NAME windows-${suite} COMMAND typevoice-${suite}-tests)
+endforeach()

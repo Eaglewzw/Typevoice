@@ -24,6 +24,7 @@ public:
     std::wstring launch(HWND window, bool use_gpu, bool polish);
     bool polish_exited() const;
     std::string polish_backend() const { return polish_backend_; }
+    std::string polish_model() const { return polish_model_; }
     bool gpu_process() const { return gpu_process_; }
     std::string metadata(const wchar_t* path, const std::string& payload = {}) const;
     bool running() const;
@@ -36,7 +37,7 @@ private:
     HANDLE spawn(const std::filesystem::path& exe, const std::filesystem::path& model, std::wstring args);
     std::wstring launch_polisher(bool enabled);
     HANDLE polisher_ = nullptr;
-    std::string polish_backend_;
+    std::string polish_backend_, polish_model_;
     HANDLE process_ = nullptr;
     HANDLE job_ = nullptr;
     int port_ = 0;

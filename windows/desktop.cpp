@@ -1,4 +1,5 @@
 #include "data_path.h"
+#include "correction_memory.h"
 #include "alt_key.h"
 #include "hud.h"
 #include "web_host.h"
@@ -25,6 +26,7 @@ namespace {
 using namespace typevoice;
 namespace fs = std::filesystem;
 
+constexpr UINT kPreviewDone = WM_APP + 7;
 constexpr UINT kDone = WM_APP + 2;
 constexpr UINT kTray = WM_APP + 3;
 constexpr UINT kTimer = 1;
@@ -169,7 +171,8 @@ class Desktop {
     Preferences prefs;
     std::vector<Microphone> devices;
     std::deque<std::wstring> messages;
-    std::deque<std::string> history;
+    std::deque<Correction> history;
+    std::string previewId, previewResponse;
     ULONGLONG started = 0;
     std::thread worker;
     Transcript result;
@@ -189,6 +192,7 @@ class Desktop {
              << ",\"backend\":" << quote(backend) << ",\"deviceName\":" << quote(deviceName)
              << ",\"key\":" << prefs.key << ",\"registered\":" << registered
              << ",\"hold\":" << prefs.hold << ",\"sound\":" << prefs.sound
+             << ",\"polishModel\":" << quote(service.polish_model())
              << ",\"polish\":" << prefs.polish << ",\"polishBackend\":" << quote(polishBackend)
              << ",\"gpu\":" << prefs.gpu << ",\"mini\":" << prefs.mini
              << ",\"insert\":" << prefs.insert << ",\"language\":" << prefs.language
@@ -203,6 +207,7 @@ class Desktop {
     void load_history() {
         if (!pageReady) return;
         history.clear();
+        const auto corrections = read_corrections();
         std::ifstream file(data_directory() / L"history.tsv");
         std::deque<std::string> rows;
         std::string line;
@@ -218,12 +223,21 @@ class Desktop {
             std::getline(stream, polish, '\t');
             text = decode_history_text(text);
             raw = decode_history_text(raw);
+            Correction entry{id, raw.empty() ? text : raw, text, text, language, true};
+            auto found = corrections.find(id);
+            bool edited = found != corrections.end() && found->second.raw == entry.raw;
+            if (edited) {
+                entry = found->second;
+                text = entry.corrected;
+            }
             ++sessions;
             for (unsigned char c : text) if ((c & 0xc0) != 0x80 && c > 32) ++chars;
             latency += std::clamp(std::atoll(ms.c_str()), 0LL, 3600000LL);
             rows.push_front("[" + quote(date) + "," + quote(time) + "," + quote(ms) + "," + quote(text)
-                            + "," + quote(raw == text ? "" : raw) + "," + quote(polish) + "]");
-            history.push_front(std::move(text));
+                            + "," + quote(entry.raw == text ? "" : entry.raw) + "," + quote(polish)
+                            + "," + quote(id) + "," + quote(entry.polished) + ","
+                            + (edited ? "true" : "false") + "," + (entry.remember ? "true" : "false") + "]");
+            history.push_front(std::move(entry));
             if (rows.size() > 500) { rows.pop_back(); history.pop_back(); }
         }
         std::ostringstream json;
@@ -459,6 +473,92 @@ class Desktop {
         sync();
     }
 
+    void correction_error(const std::string& id, const std::string& message) {
+        web.send(wide("{\"correctionId\":" + quote(id) + ",\"correctionError\":" + quote(message) + "}"));
+    }
+
+    void finish_preview() {
+        worker.join();
+        change(State::Ready);
+        auto text = extract_json_string_field(previewResponse, "text");
+        if (text.empty() || previewResponse.find("\"polish_applied\":true") == std::string::npos) {
+            auto status = extract_json_string_field(previewResponse, "polish_status");
+            correction_error(previewId, status == "protected" ? "检测到可能改变原意的删改，已保留编辑内容。" :
+                             "未获得可用的润色结果，请缩短文本或检查润色服务。编辑内容已保留。");
+        } else {
+            web.send(wide("{\"correctionId\":" + quote(previewId) + ",\"preview\":" + quote(text) + "}"));
+        }
+        previewResponse.clear();
+        previewId.clear();
+    }
+
+    bool add_rule(const std::string& wrong, const std::string& right) {
+        std::string rule = wrong + " => " + right;
+        // Keep the existing dictionary when an identical mapping was already saved.
+        if (("\n" + keywords + "\n").find("\n" + rule + "\n") != std::string::npos) return true;
+        if (!keywords.empty()) rule += "\n" + keywords;
+        if (wide(rule).size() > 64000) return false;
+        auto response = service.metadata(L"/persona", "{\"keywords\":" + quote(rule) + "}");
+        if (response.empty()) return false;
+        keywords = extract_json_string_field(response, "keywords");
+        sync();
+        return keywords.find(wrong + " => " + right) != std::string::npos;
+    }
+
+    void correct(const std::wstring& cmd) {
+        const bool preview = cmd.starts_with(L"repolish:");
+        size_t pos = cmd.find(L':') + 1;
+        auto field = [&]() {
+            const auto end = cmd.find(L':', pos);
+            if (end == std::wstring::npos) { pos = cmd.size(); return std::wstring{}; }
+            const auto begin = pos;
+            pos = end + 1;
+            return cmd.substr(begin, end - begin);
+        };
+        auto id = utf8(field());
+        auto fail = [&](const std::string& message) { correction_error(id, message); };
+        auto row = std::find_if(history.begin(), history.end(), [&](const auto& r) { return r.id == id; });
+        if (row == history.end() || id.empty()) return fail("记录已变化，请重新打开历史记录。");
+        if (state != State::Ready && state != State::Offline) return fail("请等当前任务结束后再试。");
+        std::wstring remember, wrong, right;
+        if (!preview) {
+            remember = field();
+            wrong = field();
+            right = field();
+            if (remember != L"0" && remember != L"1") return fail("记忆选项无效。");
+            if (!wrong.empty() || !right.empty()) {
+                if (state != State::Ready) return fail("词典服务未就绪，请取消加入词典后再保存。");
+                auto invalid = [](const std::wstring& word) {
+                    return word.empty() || word.size() > 80 || word.find_first_of(L"\t\n\r,，、:→") != std::wstring::npos ||
+                           word.find(L"=>") != std::wstring::npos || word.find(L"->") != std::wstring::npos;
+                };
+                if (invalid(wrong) || invalid(right) || wrong == right) return fail("请检查原词和正确写法。");
+            }
+        }
+        if (cmd.size() - pos > 32000) return fail("每次最多可编辑 32000 个字符。");
+        auto text = utf8(cmd.substr(pos));
+        if (text.find_first_not_of(" \t\r\n") == std::string::npos) return fail("请先输入文字。");
+        if (preview) {
+            if (state != State::Ready || polishBackend.empty()) return fail("请先启动自动润色服务。");
+            previewId = id;
+            change(State::Processing, L"正在重新润色…");
+            worker = std::thread([this, input = std::move(text)] {
+                previewResponse = service.metadata(L"/repolish", "{\"text\":" + quote(input) + "}");
+                PostMessageW(win, kPreviewDone, 0, 0);
+            });
+            return;
+        }
+
+        auto entry = *row;
+        entry.corrected = std::move(text);
+        entry.remember = remember == L"1";
+        if (!save_correction(entry)) return fail("无法保存纠错，请检查本机数据目录和可用空间。");
+        bool rule_saved = wrong.empty() || add_rule(utf8(wrong), utf8(right));
+        load_history();
+        if (!rule_saved) return fail("纠错已保存，但词典没有更新。请检查词典后重试。");
+        web.send(wide("{\"correctionId\":" + quote(id) + ",\"saved\":true}"));
+    }
+
     void command(const std::wstring& cmd) {
         if (cmd == L"webview-failed") {
             MessageBoxW(win, L"界面启动失败，请安装或修复 Microsoft Edge WebView2 运行时。", L"Typevoice", MB_ICONERROR);
@@ -482,9 +582,11 @@ class Desktop {
             prefs.device = 0;
             prefs.persist(false);
             sync();
+        } else if (cmd.starts_with(L"correct:") || cmd.starts_with(L"repolish:")) {
+            correct(cmd);
         } else if (cmd.starts_with(L"copy:")) {
             size_t index = std::wcstoul(cmd.c_str()+5, nullptr, 10);
-            if (index < history.size()) notify(copy_text(win, wide(history[index])) ? L"已复制" : L"剪贴板忙，请重试");
+            if (index < history.size()) notify(copy_text(win, wide(history[index].corrected)) ? L"已复制" : L"剪贴板忙，请重试");
         } else if (cmd.starts_with(L"words:") && state == State::Ready && cmd.size() < 65536) {
             auto request = "{\"keywords\":" + quote(utf8(cmd.substr(6))) + "}";
             auto response = service.metadata(L"/persona", request);
@@ -543,6 +645,7 @@ class Desktop {
             case kServerReady:
                 if (state == State::Loading && service.ready(static_cast<DWORD>(w), static_cast<int>(l))) ready();
                 break;
+            case kPreviewDone: if (worker.joinable() && !previewId.empty()) finish_preview(); break;
             case kDone: if (worker.joinable()) finish(); break;
             case kWeb:
                 if (!messages.empty()) {

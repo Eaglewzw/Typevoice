@@ -8,12 +8,12 @@
 :root{--muted:#767b86;--ink:#191d24;--line:#e9eaee;--blue:#2563eb;--panel:#f7f8fa}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);display:flex;height:100vh;user-select:none}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;padding:8px 12px;transition:.15s}
 button:hover:not(:disabled){background:#eff1f5}
 button:active:not(:disabled){transform:translateY(1px)}
 button:disabled,select:disabled{opacity:.46;cursor:default}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus{outline:2px solid var(--blue);outline-offset:2px}
 svg{width:18px;height:18px;flex-shrink:0;display:block}
 aside{width:204px;padding:26px 14px 18px;background:#f7f8fa;border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;overflow:auto}
 .brand{display:flex;align-items:center;gap:9px;font-size:21px;font-weight:650;letter-spacing:-.65px;margin:0 9px 30px}
@@ -89,6 +89,34 @@ kbd{font:600 12px/1.3 "Segoe UI";color:#444c57;background:white;border:1px solid
 #polishInfo{display:block;color:var(--muted);font-size:12px;margin:-12px 0 18px}
 .entry button{color:var(--muted);padding:7px}
 .entry button svg{width:16px;height:16px}
+.entry .edit{color:var(--blue);font-size:13px;gap:5px;white-space:nowrap;margin-right:-8px}
+#correction{width:min(650px,96vw);max-height:calc(100vh - 28px);padding:0;border:0;border-radius:16px;color:var(--ink);box-shadow:0 16px 64px #14213d30}
+#correction[open]{display:flex;flex-direction:column}
+#correction::backdrop{background:#141c2e55}
+.editBody{padding:20px 24px 16px;overflow:auto;scrollbar-width:thin}
+.editBody h2{font-size:19px}
+.references{display:grid;grid-template-columns:1fr 1fr;background:var(--panel);border-radius:10px;padding:12px 0;margin:15px 0 12px}
+.references>div{min-width:0;padding:0 14px}
+.references>div+div{border-left:1px solid #dfe3e9}
+.references b{font-size:12px;font-weight:500;color:#666f80}
+.references p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;overflow:auto;max-height:17vh;scrollbar-width:thin;font-size:13px;line-height:1.65;margin-top:4px}
+.editBody .row>label{font-weight:600}
+#draft{width:100%;display:block;line-height:1.7;border:1px solid #dfe3e9;border-radius:9px;margin:7px 0 14px;padding:10px 12px;resize:vertical;min-height:88px;height:clamp(96px,19vh,190px);max-height:50vh}
+#draft:read-only{background:var(--panel)}
+.choices{display:flex;gap:12px 26px;flex-wrap:wrap;font-size:13px}
+.choices label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.choices input{margin:0;accent-color:var(--blue);width:15px;height:15px}
+#replacement{margin-top:12px}
+#replacement input{flex:1}
+#replacement svg{color:var(--muted);width:15px}
+#correction footer{padding:12px 24px;flex:none;border-top:1px solid var(--line)}
+#editStatus{font-size:12.5px;color:#636c7b;overflow-wrap:anywhere}
+#editStatus.error{color:#b42332;max-height:12vh;overflow:auto}
+#correction footer .actions{flex:none}
+@media(max-height:600px){
+.editBody{padding:14px 20px 12px}.references{margin:10px 0 6px;padding:8px 0}.references p{max-height:12vh}
+#correction footer{padding:10px 20px}
+}
 .empty{padding:34px 12px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;color:var(--muted);font-size:13px}
 .empty svg{width:24px;height:24px;color:#9fa9b9}
 .empty .link svg{width:15px;height:15px;color:var(--blue)}
@@ -194,6 +222,41 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
 </section>
 </main>
 <div id="toast" hidden></div>
+<dialog id="correction" aria-labelledby="editTitle" aria-describedby="editHint">
+  <div class="editBody">
+    <h2 id="editTitle">整段纠错</h2>
+    <p class="hint" id="editHint">保存后只更新这条历史记录，其他应用中已输入的文字不会改变。</p>
+    <div class="references">
+      <div><b>原始识别</b><p id="original" tabindex="0"></p></div>
+      <div><b id="firstLabel">首次 AI 润色</b><p id="firstPolish" tabindex="0"></p></div>
+    </div>
+    <div class="row">
+      <label for="draft">纠错文本</label>
+      <div class="actions">
+        <button class="link" id="undoPreview" hidden>撤销润色</button>
+        <button class="link" id="restore">还原原文</button>
+        <button class="outline" id="repolish"><span data-i="refresh"></span><span id="previewLabel">重新润色</span></button>
+      </div>
+    </div>
+    <textarea id="draft" autofocus spellcheck="false" aria-describedby="editStatus" maxlength="32000"></textarea>
+    <div class="choices">
+      <label title="以后识别相似内容时参考这条修改。取消勾选并保存即可停用。"><input type="checkbox" id="remember">用于个人纠错记忆</label>
+      <label><input type="checkbox" id="addWord" aria-controls="replacement">同时加入词典</label>
+    </div>
+    <div class="actions" id="replacement" hidden>
+      <input id="wrong" aria-label="误识别" maxlength="80" placeholder="误识别">
+      <span data-i="arrow"></span>
+      <input id="right" aria-label="正确写法" maxlength="80" placeholder="正确写法">
+    </div>
+  </div>
+  <footer class="row">
+    <p id="editStatus" role="status"></p>
+    <div class="actions">
+      <button id="cancelEdit">取消</button>
+      <button id="saveEdit" class="primary" aria-keyshortcuts="Control+Enter">保存纠错</button>
+    </div>
+  </footer>
+</dialog>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -211,6 +274,7 @@ const paths = {
  cancel:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9 9l6 6m0-6-6 6",
  cursor:"M9 4a4 4 0 0 1 3 2 4 4 0 0 1 3-2m-3 2v12m-3 2a4 4 0 0 0 3-2 4 4 0 0 0 3 2M8 7H3v10h5m8 0h5V7h-5",
  copy:"M9 9h12v12H9zM5 15H3V3h12v2",
+ edit:"m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z",
  refresh:"M20 10a8 8 0 1 0-1 7m1-13v6h-6",
  trash:"M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7",
  wave:"M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6"
@@ -259,22 +323,168 @@ function renderHistory(recent) {
  const box=recent?$("recent"):$("list");
  box.replaceChildren();
  const query=recent?"":$("query").value.toLowerCase().trim();
- historyRows.forEach(([date,time,ms,text,raw,polish],i)=>{
-   if((recent && i>=3) || !(text+" "+(raw||"")).toLowerCase().includes(query))return;
+ historyRows.forEach((entry,i)=>{
+   const [date,time,ms,text,raw,polish,id,first,corrected,remember]=entry;
+   if((recent && i>=3) || (query && ![text,raw,first].some(s=>s?.toLowerCase().includes(query))))return;
    const row=node("div","","entry"),body=node("div"),btn=node("button");
-   const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色"}[polish];
-   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(label?"   ·   "+label:"")),node("p",text));
+   const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色",
+     memory:"个人纠错记忆",protected:"保留原意 · 原文",reviewed:"已复核"}[polish];
+   const status=corrected?(remember?"已纠错 · 已记忆":"已纠错"):label;
+   body.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(status?"   ·   "+status:"")),node("p",text));
    if(raw){
      const comparison=node("details");
      comparison.append(node("summary","查看识别原文"),node("p",raw));
      body.append(comparison);
    }
    btn.title="复制文字";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+i);
-   row.append(body,btn);box.append(row);
+   row.append(body);
+   if(id){
+     const edit=node("button","纠错","edit");
+     edit.prepend(icon("edit"));edit.dataset.record=id;edit.setAttribute("aria-haspopup","dialog");
+     edit.onclick=()=>openEditor(entry);row.append(edit);
+   }
+   row.append(btn);box.append(row);
  });
  if(!box.children.length)empty(box,query?"未找到匹配的文字":"听写后，识别结果会显示在这里。",!query);
 }
 $("query").oninput=()=>renderHistory(false);
+
+const dialog=$("correction"), draft=$("draft");
+let editing=null, pending=null;
+function openEditor([,,,text,raw,polish,id,first,corrected,remember]){
+ editing={id,text,original:raw||text,corrected};
+ $("original").textContent=editing.original;
+ $("firstLabel").textContent=["applied","partial","reviewed"].includes(polish)?"首次 AI 润色":"首次输出";
+ $("firstPolish").textContent=first||text;
+ draft.value=text;
+ $("remember").checked=!corrected || !!remember;
+ $("addWord").checked=false;
+ $("replacement").hidden=true;
+ $("wrong").value=$("right").value="";
+ syncEditor();
+ dialog.showModal();
+ for(const el of [dialog.querySelector(".editBody"),$("original"),$("firstPolish"),draft])el.scrollTop=0;
+ draft.setSelectionRange(0,0);
+}
+function useOriginal(){
+ // A flawed first pass may have dropped a name or other context.
+ return !editing.corrected && draft.value===editing.text && editing.original!==editing.text;
+}
+function syncEditor(){
+ if(!editing)return;
+ const ready=config.state===1, saving=pending?.action==="correct";
+ const error=editing.error || (draft.value.length>draft.maxLength?"文本超过 32000 个字符，请缩短后再试。":"");
+ const unavailable=!config.polish?"请在偏好设置中开启自动润色":!ready || !config.polishBackend?"润色服务暂不可用":"";
+ const locked=!!pending, invalid=!draft.value.trim() || draft.value.length>draft.maxLength;
+ draft.readOnly=locked;
+ $("restore").disabled=locked || draft.value===editing.original;
+ $("undoPreview").hidden=!editing.undo;
+ $("undoPreview").disabled=locked;
+ $("repolish").disabled=locked || invalid || !!unavailable;
+ $("previewLabel").textContent=useOriginal()?"从原文润色":"重新润色";
+ $("repolish").title=unavailable || (useOriginal()?"从原始识别重新润色，找回被误删的信息":"使用当前编辑内容重新润色");
+ $("remember").disabled=$("wrong").disabled=$("right").disabled=locked;
+ $("addWord").disabled=locked || (!ready && !$("addWord").checked);
+ $("addWord").parentElement.title=ready?"":"服务就绪后可加入词典";
+ $("cancelEdit").disabled=saving;
+ $("saveEdit").disabled=locked || invalid || (!ready && (config.state!==4 || $("addWord").checked));
+ const status=$("editStatus");
+ status.classList.toggle("error",!!error);
+ status.textContent=error || (saving?"正在保存…":pending?"正在重新润色…":
+   config.state===4 && $("addWord").checked?"服务暂不可用，取消加入词典后可单独保存。":
+   !ready && config.state!==4?"请等待本地服务空闲后保存。":"Ctrl+Enter 保存 · Esc 取消");
+}
+// Suggest a short replacement only after the user opts in. Keep English words
+// intact and include context for a single changed Chinese character.
+function suggestWord(before,after){
+ if(before===after)return ["",""];
+ const a=Array.from(before),b=Array.from(after);
+ let start=0,x=a.length,y=b.length;
+ while(start<x && a[start]===b[start])start++;
+ while(x>start && y>start && a[x-1]===b[y-1]){x--;y--}
+ const word=c=>c && /[\w-]/.test(c),han=c=>c && /\p{Script=Han}/u.test(c);
+ while(word(a[start-1]) && (word(a[start]) || word(b[start])))start--;
+ while(word(a[x]) && (word(a[x-1]) || word(b[y-1]))){x++;y++}
+ if(x-start===1 && y-start===1 && han(a[start]) && han(b[start])){
+   if(han(a[x])){x++;y++}
+   else if(han(a[start-1]))start--;
+ }
+ const wrong=a.slice(start,x).join("").trim(),right=b.slice(start,y).join("").trim();
+ const simple=/^[\p{L}\p{N}_-]{1,16}$/u;
+ return wrong!==right && simple.test(wrong) && simple.test(right)?[wrong,right]:["",""];
+}
+function updateSuggestion(){
+ if($("addWord").checked && !editing.customWord){
+   [$("wrong").value,$("right").value]=suggestWord(editing.text,draft.value);
+ }
+}
+function draftChanged(){
+ editing.error="";
+ editing.undo=null;
+ updateSuggestion();
+ syncEditor();
+}
+draft.oninput=draftChanged;
+$("restore").onclick=()=>{draft.value=editing.original;draftChanged();draft.focus()};
+$("undoPreview").onclick=()=>{draft.value=editing.undo;draftChanged();draft.focus()};
+$("addWord").onchange=()=>{
+ $("replacement").hidden=!$("addWord").checked;
+ updateSuggestion();
+ editing.error="";syncEditor();
+ if($("addWord").checked)$("wrong").focus();
+};
+$("wrong").oninput=$("right").oninput=()=>{editing.customWord=true;editing.error="";syncEditor()};
+function submitEdit(action){
+ if(!editing || pending)return;
+ let cmd=action+":"+editing.id+":";
+ if(action==="correct"){
+   let wrong="",right="";
+   if($("addWord").checked){
+     wrong=$("wrong").value.trim();right=$("right").value.trim();
+     const invalid=s=>!s || /[:,，、\r\n\t]|=>|->|→/.test(s);
+     if(invalid(wrong) || invalid(right) || wrong===right){
+       editing.error="请填写两个不同的词，避免使用冒号、逗号、顿号和箭头。";
+       syncEditor();$(invalid(wrong)?"wrong":"right").focus();return;
+     }
+   }
+   cmd+=($("remember").checked?"1:":"0:")+wrong+":"+right+":";
+ }
+ pending={action,editor:editing};
+ editing.error="";syncEditor();
+ send(cmd+(action==="repolish" && useOriginal()?editing.original:draft.value));
+}
+$("saveEdit").onclick=()=>submitEdit("correct");
+$("repolish").onclick=()=>submitEdit("repolish");
+$("cancelEdit").onclick=()=>dialog.close();
+dialog.oncancel=e=>{if(pending?.action==="correct")e.preventDefault()};
+dialog.onclose=()=>{
+ if(dialog.open)return;
+ // The host may rebuild the list before acknowledging a save.
+ const trigger=Array.from(document.querySelectorAll("section.active .edit")).find(b=>b.dataset.record===editing.id);
+ (trigger || $("query")).focus({preventScroll:true});
+ editing=null;
+};
+dialog.onkeydown=e=>{
+ if(e.key==="Enter" && e.ctrlKey && !e.isComposing){
+   e.preventDefault();$("saveEdit").click();
+ }
+};
+function correctionResult(data){
+ if(!pending || data.correctionId!==pending.editor.id)return;
+ const {editor,action}=pending;
+ pending=null;
+ // A dismissed preview must never overwrite a newly opened edit of the same row.
+ if(!dialog.open || editing!==editor)return syncEditor();
+ if(data.correctionError)editing.error=data.correctionError;
+ else if(action==="correct" && data.saved){
+   dialog.close();toast("纠错已保存");return;
+ }else if(action==="repolish" && data.preview?.trim()){
+   const before=draft.value;
+   draft.value=data.preview;draftChanged();
+   if(before!==draft.value)editing.undo=before;
+ }else editing.error="操作失败，请重试。";
+ syncEditor();draft.focus();
+}
 function renderWords(){
  const box=$("dictionary");box.replaceChildren();
  entries.forEach((word,i)=>{
@@ -304,7 +514,7 @@ function update(data){
  $("engine").textContent="Qwen3-ASR"+(data.backend?" · "+backend:"");
  $("engine").title=data.deviceName;
  const pb=data.polishBackend;
- const polisher=pb==="external"?"本机润色服务":pb==="Vulkan"?"Qwen3-1.7B · GPU":"Qwen3-1.7B · CPU";
+ const polisher=pb==="external"?"本机润色服务":(data.polishModel||"Qwen3-4B")+(pb==="Vulkan"?" · GPU":" · CPU");
  $("polishInfo").textContent=!data.polish?"自动润色已关闭":state===0?"正在加载润色模型…":pb?polisher+" · 润色":"润色未就绪";
  $("polishLabel").textContent=!data.polish?"仅输出识别结果":state===0?"正在加载…":pb?polisher+" · 识别后自动润色再输入":"请检查模型文件并重启服务";
  $("gpuLabel").textContent=data.backend?backend+(gpu?" · "+data.deviceName:data.gpu?" · 加速后端不可用，已切换到 CPU":""):data.status;
@@ -329,8 +539,10 @@ function update(data){
  document.querySelectorAll('[data-action="sample"],[data-action="file"],#words button,.empty button').forEach(b=>b.disabled=state!==1);
  document.querySelectorAll('[data-action="refresh"],[data-action="restart"]').forEach(b=>b.disabled=busy);
  entries=data.keywords.split(/[,\n，、]/).map(s=>s.trim()).filter(Boolean);renderWords();
+ if(dialog.open)syncEditor();
 }
 chrome.webview.addEventListener("message",({data})=>{
+ if(data.correctionId!==undefined)return correctionResult(data);
  if(data.toast)return toast(data.toast);
  if(data.unsaved){page("home");$("recent").replaceChildren(node("p",data.unsaved,"entry"));return}
  if(data.history){
