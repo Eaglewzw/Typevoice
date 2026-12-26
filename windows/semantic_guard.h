@@ -214,7 +214,7 @@ inline Facts facts(View s) {
                    !w.empty()) token = w;
         else if (auto n = number(s); !n.empty()) {
             // Markdown list indices are formatting, not dictated quantities.
-            if (line_start && !prefix(s, {". ",") ","、"}).empty()) {
+            if (line_start && n != "985" && n != "211" && !prefix(s, {". ",") ","、"}).empty()) {
                 line_start = false;
                 continue;
             }

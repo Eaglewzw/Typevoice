@@ -1,4 +1,5 @@
 #include "semantic_guard.h"
+#include "school_labels.h"
 
 #include <iostream>
 
@@ -11,6 +12,23 @@ int main() {
     using typevoice::collapse_address;
     using typevoice::semantic_risk;
     int failures = 0;
+    using typevoice::format_school_labels;
+    const std::string labels = "985、211、双一流";
+    CHECK(format_school_labels("请介绍一下九八五二幺幺双一流的区别。") ==
+          "请介绍一下985、211、双一流的区别。");
+    for (auto text : {"九八五二一一双一流", "985211双一流", "985 二幺幺 双一流",
+                      "九八五，211，双一流", "985、211、双一流", "985二幺一双1流"})
+        CHECK(format_school_labels(text) == labels);
+    CHECK(format_school_labels("九八五二幺幺") == "985、211");
+    CHECK(format_school_labels("九八五、二幺幺和双一流") == "985、211和双一流");
+    CHECK(format_school_labels("只有九八五二幺幺才能申请。") == "只有985、211才能申请。");
+    CHECK(format_school_labels("九八五大学和二一一高校") == "985大学和211高校");
+    CHECK(format_school_labels("二幺幺工程") == "211工程");
+    for (const std::string text : {"双一流", "一九八五年", "验证码九八五二幺幺", "编号985211",
+                                   "电话13998521100", "985211", "验证码985 211", "共985,211元", "第一，一起看一下。"})
+        CHECK(format_school_labels(text) == text);
+    CHECK(semantic_risk(labels, "211、双一流"));
+    CHECK(semantic_risk(labels, "985、双一流"));
     const std::string example = "林姐，林姐，帮我展示下这个月用了多少流量吧。";
     CHECK(collapse_address(example) == "林姐，帮我展示下这个月用了多少流量吧。");
     CHECK(collapse_address("林姐林姐，展示下。") == "林姐，展示下。");

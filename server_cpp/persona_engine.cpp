@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "../windows/data_path.h"
 #include "../windows/correction_memory.h"
+#include "../windows/school_labels.h"
 #endif
 
 #include <algorithm>
@@ -745,6 +746,9 @@ std::string PersonaEngine::applyUserReplacements(const std::string& text) const 
     if (text.empty()) return text;
 
     std::string out = normalizeChineseNumbers(text);
+#ifdef _WIN32
+    out = format_school_labels(out);
+#endif
 
     std::vector<std::pair<std::string, std::string>> rules;
     {
