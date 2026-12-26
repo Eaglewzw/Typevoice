@@ -4,6 +4,8 @@
 
 ID_ICON ICON "typevoice.ico"
 ID_HTML RCDATA "desktop.html"
+ID_SOUND_START WAVE "sounds/start.wav"
+ID_SOUND_STOP WAVE "sounds/stop.wav"
 #ifdef EMBED_MANIFEST
 1 RT_MANIFEST "typevoice.manifest"
 #endif

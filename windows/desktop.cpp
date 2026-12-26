@@ -17,6 +17,7 @@
 #include "../app/typevoice_core.h"
 
 #include <commdlg.h>
+#include <mmsystem.h>
 #include <shellapi.h>
 #include <deque>
 #include <fstream>
@@ -36,6 +37,13 @@ constexpr wchar_t kTitle[] = L"Typevoice  ·  本地语音输入";
 constexpr const char* languages[] = {"", "Chinese", "English", "Cantonese", "Japanese", "Korean"};
 constexpr UINT keys[] = {VK_RMENU, VK_LMENU, VK_MENU};
 enum class State { Loading, Ready, Recording, Processing, Offline };
+
+// Both the recorder and preferences use the same in-process WAV resources.
+// Never block the hotkey handler or fall back to a Windows notification.
+bool play_cue(int resource) {
+    return PlaySoundW(MAKEINTRESOURCEW(resource), GetModuleHandleW(nullptr),
+                      SND_RESOURCE | SND_ASYNC | SND_NODEFAULT) != FALSE;
+}
 
 std::string utf8(const std::wstring& text);
 
@@ -379,7 +387,7 @@ class Desktop {
         started = GetTickCount64();
         cancelKey = RegisterHotKey(win, kCancel, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
         if (!cancelKey) notify(L"Esc 已被占用，请用录音按钮停止。");
-        if (prefs.sound) MessageBeep(MB_OK);
+        if (prefs.sound) play_cue(ID_SOUND_START);
         change(State::Recording, L"正在录音");
     }
 
@@ -390,7 +398,7 @@ class Desktop {
         hud.hide();
         UnregisterHotKey(win, kCancel);
         auto pcm = mic.stop();
-        if (prefs.sound) MessageBeep(MB_OK);
+        if (prefs.sound) play_cue(ID_SOUND_STOP);
         if (cancel) {
             change(State::Ready);
             hud.show(Hud::Mode::Done, L"已取消");
@@ -574,6 +582,10 @@ class Desktop {
         else if (cmd == L"tray") hide();
         else if (cmd == L"quit") EndDialog(win, 0);
         else if (cmd == L"folder") ShellExecuteW(win, L"open", data_directory().c_str(), nullptr, nullptr, SW_SHOW);
+        else if (cmd == L"preview-start" || cmd == L"preview-stop") {
+            if (state != State::Recording && !play_cue(cmd == L"preview-start" ? ID_SOUND_START : ID_SOUND_STOP))
+                notify(L"无法播放提示音，请检查音频输出设备。");
+        }
         else if (cmd == L"restart" && (state == State::Ready || state == State::Offline)) launch();
         else if (cmd == L"file" && state == State::Ready) choose_file();
         else if (cmd == L"sample" && state == State::Ready) open_audio(program_dir() / L"asr_zh.wav");

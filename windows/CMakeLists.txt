@@ -70,7 +70,10 @@ add_test(NAME server-help COMMAND typevoice-server --help)
 target_sources(typevoice PRIVATE alt_key.cpp hud.cpp)
 target_link_libraries(typevoice PRIVATE gdiplus gdi32)
 include(webview.cmake)
-set_property(SOURCE typevoice.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/desktop.html")
+set_property(SOURCE typevoice.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sounds/start.wav"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sounds/stop.wav")
 add_executable(typevoice-alt-tests alt_key_tests.cpp hud.cpp)
 target_compile_definitions(typevoice-alt-tests PRIVATE UNICODE _UNICODE)
 target_link_libraries(typevoice-alt-tests PRIVATE gdiplus gdi32 ole32)

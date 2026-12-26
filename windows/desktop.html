@@ -210,7 +210,14 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
     <div class="row setting"><b>全局快捷键<small>单独使用 Alt，组合键保持原有功能。</small></b><select data-setting="key" aria-label="全局快捷键"><option>右 Alt</option><option>左 Alt</option><option>左右 Alt 均可</option></select></div>
     <div class="row setting"><b>触发方式<small>按一下开始，再按一下结束。按 Esc 可取消。</small></b><select data-setting="hold" aria-label="触发方式"><option>按一下开始，再按一下结束</option><option>按住说话</option></select></div>
     <div class="row setting"><b>常驻悬浮窗<small>关闭时只在录音期间显示，结束后立即隐藏。</small></b><button role="switch" aria-label="常驻悬浮窗" class="toggle" data-setting="mini"></button></div>
-    <div class="row setting"><b>录音提示音</b><button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button></div>
+    <div class="row setting">
+      <b>录音提示音<small>开始时轻响一声，结束或取消时音调降低。</small></b>
+      <div class="actions">
+        <button class="outline" data-action="preview-start">试听开始音</button>
+        <button class="outline" data-action="preview-stop">试听结束音</button>
+        <button class="toggle" role="switch" aria-label="录音提示音" data-setting="sound"></button>
+      </div>
+    </div>
   </div>
   <div class="panel prefs">
     <div class="row setting"><b>GPU 加速<small id="gpuLabel"></small></b><button class="toggle" role="switch" aria-label="GPU 加速" data-setting="gpu"></button></div>
@@ -538,6 +545,7 @@ function update(data){
  });
  document.querySelectorAll('[data-action="sample"],[data-action="file"],#words button,.empty button').forEach(b=>b.disabled=state!==1);
  document.querySelectorAll('[data-action="refresh"],[data-action="restart"]').forEach(b=>b.disabled=busy);
+ document.querySelectorAll('[data-action^="preview-"]').forEach(b=>b.disabled=state===2);
  entries=data.keywords.split(/[,\n，、]/).map(s=>s.trim()).filter(Boolean);renderWords();
  if(dialog.open)syncEditor();
 }
