@@ -2,6 +2,7 @@
 #include "resource_monitor.h"
 #include "wav.h"
 #include "../common/correction_memory.h"
+#include "../common/history_text.h"
 #include <webkit2/webkit2.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -365,9 +366,9 @@ void MainWindow::send_history() {
         auto found = corrections.find(e.id);
         bool edited = found != corrections.end() && found->second.raw == e.raw_text;
         rows.push_back(
-            json::array({e.date, e.timestamp, e.latency_ms, e.text, e.raw_text == e.text ? "" : e.raw_text,
+            json::array({e.date, e.timestamp, e.latency_ms, e.text, e.raw_text,
                          e.polish_status, e.id, edited ? found->second.polished : e.text, edited,
-                         edited && found->second.remember, recording_seconds(e.id)}));
+                         edited && found->second.remember, recording_seconds(e.id), e.asr_corrected_text}));
     }
     send({{"history", std::move(rows)},
           {"chars", stats.total_chars},
@@ -405,13 +406,13 @@ void MainWindow::save_words(std::string words, std::string id) {
     });
 }
 
-void MainWindow::correct(std::string args, bool preview) {
+void MainWindow::correct(std::string args, const std::string& action) {
     auto id = field(args);
     auto fail = [&](const std::string& error) { send({{"correctionId", id}, {"correctionError", error}}); };
     auto it = std::find_if(history_.begin(), history_.end(), [&](const auto& e) { return e.id == id; });
     if (it == history_.end() || id.empty()) return fail("记录已变化，请重新打开。");
     std::string remember, wrong, right;
-    if (!preview) {
+    if (action == "correct") {
         remember = field(args);
         wrong = field(args);
         right = field(args);
@@ -424,9 +425,22 @@ void MainWindow::correct(std::string args, bool preview) {
         if ((!wrong.empty() || !right.empty()) && (invalid(wrong) || invalid(right) || wrong == right))
             return fail("请检查原词和正确写法。");
     }
-    if (args.find_first_not_of(" \t\r\n") == args.npos || count_utf8_chars(args) > 32000)
+    if (action != "clear-asr" && (args.find_first_not_of(" \t\r\n") == args.npos || count_utf8_chars(args) > 32000))
         return fail("请输入 1 至 32000 个字符。");
-    if (preview) {
+    if (action == "correct-asr" || action == "clear-asr") {
+        if (action == "correct-asr" && (!recording_seconds(id) || it->raw_text.empty()))
+            return fail("缺少录音或识别原文，无法保存逐字稿。");
+        // Keep the verbatim label out of the displayed output, dictionary and polish memory.
+        auto previous = it->asr_corrected_text;
+        it->asr_corrected_text = action == "clear-asr" ? "" : decode_history_text(encode_history_text(args));
+        if (!save_history_file(history_)) {
+            it->asr_corrected_text = std::move(previous);
+            return fail("保存逐字稿失败。");
+        }
+        send_history();
+        return send({{"correctionId", id}, {"saved", true}});
+    }
+    if (action == "repolish") {
         if (!cfg_->polish || !polishing_) return fail("请检查润色服务。");
         run([this, url = cfg_->server_url, id, args = std::move(args)] {
             std::string text;
@@ -584,8 +598,8 @@ void MainWindow::command(const std::string& command_text) {
             }
     } else if (key == "delete")
         remove_entry(args);
-    else if (key == "repolish" || key == "correct")
-        correct(args, key == "repolish");
+    else if (key == "repolish" || key == "correct" || key == "correct-asr" || key == "clear-asr")
+        correct(std::move(args), key);
     else if (key == "training")
         sync_training(true);
     else if (key == "folder") {

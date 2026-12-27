@@ -79,7 +79,7 @@ class MainWindow {
     bool training_busy_ = false, training_pending_ = false, open_training_ = false;
     void select_page(const char* page_name);
     void command(const std::string& command);
-    void correct(std::string args, bool preview);
+    void correct(std::string args, const std::string& action);
     void change_setting(const std::string& key, size_t index);
     void save_words(std::string words, std::string correction_id = {});
     void populate_audio_devices_async();

@@ -90,20 +90,26 @@ kbd{font:600 12px/1.3 "Segoe UI",sans-serif;color:#444c57;background:white;borde
 .entry .clip,.editBody .clip{padding:2px 7px;color:var(--blue);background:#edf5ff;border-radius:12px}
 .entry .clip:hover,.editBody .clip:hover{background:#dcecff}
 .clip[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--blue)}
-.entry .meta{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.entry .meta{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;margin-bottom:4px}
+.entry .tools{display:flex;align-items:center;gap:3px;margin-left:auto;margin-right:-7px}
 .entry .meta time{margin:0}
 .entry time{font-size:12px;color:var(--muted);display:block;margin-bottom:4px;font-variant-numeric:tabular-nums}
 .entry details{margin-top:7px;font-size:13px;color:var(--muted)}
 .entry summary{cursor:pointer;width:fit-content}
 .entry button{color:var(--muted);padding:7px}
 .entry button svg{width:16px;height:16px}
-.entry .edit{color:var(--blue);font-size:13px;gap:5px;white-space:nowrap;margin-right:-8px}
+.entry .edit{color:var(--blue);font-size:13px;gap:5px;white-space:nowrap}
+.entry .edit:disabled{color:var(--muted)}
+.entry .edit[data-confirmed]{color:#11765b}
 #correction{width:min(650px,96vw);max-height:calc(100vh - 28px);padding:0;border:0;border-radius:16px;color:var(--ink);box-shadow:0 16px 64px #14213d30}
 #correction[open]{display:flex;flex-direction:column}
 #correction::backdrop{background:#141c2e55}
 .editBody{padding:20px 24px 16px;overflow:auto;scrollbar-width:thin}
 .editBody h2{font-size:19px}
 .references{display:grid;grid-template-columns:1fr 1fr;background:var(--panel);border-radius:10px;padding:12px 0;margin:15px 0 12px}
+#correction.asr .references{grid-template-columns:1fr}
+#correction.asr .polishOnly{display:none}
+#clearAsr{color:#b42332}
 .references>div{min-width:0;padding:0 14px}
 .references>div+div{border-left:1px solid #dfe3e9}
 .references b{font-size:12px;font-weight:500;color:#666f80}
@@ -152,6 +158,10 @@ select{max-width:245px;appearance:none;-webkit-appearance:none;padding-right:28p
 #warning{background:#fff6df;color:#885811;padding:14px;border-radius:12px;margin:0 auto 18px;max-width:1024px}
 [hidden]{display:none!important}
 @media(max-width:920px){
+#query{width:170px}
+.entry .edit:not([data-confirmed]) svg,.entry .annotation{display:none}
+.entry .edit{padding:7px 5px;gap:3px}
+.entry .tools{gap:0}
 aside{width:177px;padding:22px 10px}.brand{font-size:17px;gap:5px;margin-left:4px;margin-right:4px}
 main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
 #keycap{font-size:14px;padding:9px 11px}.guide>.row{margin:0 17px}
@@ -272,22 +282,23 @@ main{padding:24px 21px}.dashboard{gap:12px}.shortcut{padding:18px}
 <div id="toast" hidden></div>
 <dialog id="correction" aria-labelledby="editTitle" aria-describedby="editHint">
   <div class="editBody">
-    <div class="row"><h2 id="editTitle">整段纠错</h2><div id="editRecording"></div></div>
-    <p class="hint" id="editHint">保存后，修改过的正文会作为润色训练的标准答案。其他应用中已输入的文字不会改变。</p>
+    <div class="row"><h2 id="editTitle"></h2><div id="editRecording"></div></div>
+    <p class="hint" id="editHint"></p>
     <div class="references">
       <div><b>原始识别</b><p id="original" tabindex="0"></p></div>
-      <div><b id="firstLabel">首次 AI 润色</b><p id="firstPolish" tabindex="0"></p></div>
+      <div class="polishOnly"><b id="firstLabel">首次 AI 润色</b><p id="firstPolish" tabindex="0"></p></div>
     </div>
     <div class="row">
-      <label for="draft">纠错文本</label>
+      <label for="draft" id="draftLabel"></label>
       <div class="actions">
+        <button class="link" id="clearAsr" hidden>撤销标注</button>
         <button class="link" id="undoPreview" hidden>撤销润色</button>
         <button class="link" id="restore">还原原文</button>
-        <button class="outline" id="repolish"><span data-i="refresh"></span><span id="previewLabel">重新润色</span></button>
+        <button class="outline polishOnly" id="repolish"><span data-i="refresh"></span><span id="previewLabel">重新润色</span></button>
       </div>
     </div>
     <textarea id="draft" autofocus spellcheck="false" aria-describedby="editStatus" maxlength="32000"></textarea>
-    <div class="choices">
+    <div class="choices polishOnly">
       <label title="以后识别相似内容时参考这条修改。取消勾选并保存即可停用。"><input type="checkbox" id="remember">用于个人纠错记忆</label>
       <label><input type="checkbox" id="addWord" aria-controls="replacement">同时加入词典</label>
     </div>
@@ -323,6 +334,7 @@ const paths = {
  cursor:"M9 4a4 4 0 0 1 3 2 4 4 0 0 1 3-2m-3 2v12m-3 2a4 4 0 0 0 3-2 4 4 0 0 0 3 2M8 7H3v10h5m8 0h5V7h-5",
  copy:"M9 9h12v12H9zM5 15H3V3h12v2",
  edit:"m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z",
+ check:"m4 12 5 5 11-11",
  refresh:"M20 10a8 8 0 1 0-1 7m1-13v6h-6",
  trash:"M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7",
  wave:"M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6"
@@ -417,32 +429,49 @@ function renderHistory(recent) {
  box.replaceChildren();
  const query=recent?"":$("query").value.toLowerCase().trim();
  historyRows.forEach((entry,i)=>{
-   const [date,time,ms,text,raw,polish,id,first,corrected,remember,seconds]=entry;
-   if((recent && i>=3) || (query && ![text,raw,first].some(s=>s?.toLowerCase().includes(query))))return;
+   const [date,time,ms,text,raw,polish,id,first,corrected,remember,seconds,transcript]=entry;
+   if((recent && i>=3) || (query && ![text,raw,first,transcript].some(s=>s?.toLowerCase().includes(query))))return;
    const row=node("div","","entry"),body=node("div"),btn=node("button");
    const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色",
      memory:"个人纠错记忆",protected:"保留原意 · 原文",reviewed:"已复核"}[polish];
-   const status=corrected?(remember?"已纠错 · 已记忆":"已纠错"):label;
-   const meta=node("div","","meta");
-   meta.append(node("time",date+"   "+time+"   ·   "+ms+" ms"+(status?"   ·   "+status:"")));
+   const revised=corrected && text!==first;
+   const meta=node("div","","meta"),tools=node("div","","tools");
+   const stamp=node("time",date+" "+time+" · "+ms+" ms");
+   if(transcript)stamp.append(node("span"," · 逐字稿已确认","annotation"));
+   if(revised)stamp.append(node("span"," · 润色已纠错","annotation"));
+   else if(label)stamp.append(" · "+label);
+   if(remember)stamp.append(" · 已记忆");
+   meta.append(stamp);
    if(seconds)meta.append(clip(id,seconds));
+   meta.append(tools);
    body.append(meta,node("p",text));
-   if(raw){
+   if(raw && (raw!==text || transcript)){
      const comparison=node("details");
-     comparison.append(node("summary","查看识别原文"),node("p",raw));
+     comparison.append(node("summary",transcript?"查看识别原文和逐字稿":"查看识别原文"));
+     if(transcript)comparison.append(node("b","原始识别"));
+     comparison.append(node("p",raw));
+     if(transcript)comparison.append(node("b","已确认逐字稿"),node("p",transcript));
      body.append(comparison);
    }
    btn.title="复制文字";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+id);
    row.append(body);
    if(id){
-     const edit=node("button","纠错","edit");
-     edit.prepend(icon("edit"));edit.dataset.record=id;edit.setAttribute("aria-haspopup","dialog");
-     edit.onclick=()=>openEditor(entry);row.append(edit);
+     for(const kind of ["asr","polish"]){
+       const asr=kind==="asr",edit=node("button",asr?"识别纠错":"润色纠错","edit");
+       const done=asr?!!transcript:revised;
+       edit.prepend(icon(done?"check":asr?"wave":"edit"));
+       edit.toggleAttribute("data-confirmed",done);
+       if(done)edit.setAttribute("aria-label",edit.textContent+"，已确认");
+       edit.dataset.record=id;edit.dataset.kind=kind;edit.setAttribute("aria-haspopup","dialog");
+       edit.disabled=asr && (!seconds || !raw);
+       edit.title=edit.disabled?"缺少录音或识别原文，无法确认逐字稿":asr?"对照录音校对逐字稿":"修改最终输出的文字";
+       edit.onclick=()=>openEditor(entry,kind);tools.append(edit);
+     }
    }
-   row.append(btn);
+   tools.append(btn);
    if(!recent){
      const del=node("button");del.title="删除记录";del.append(icon("trash"));
-     del.onclick=()=>send("delete:"+id);row.append(del);
+     del.onclick=()=>send("delete:"+id);tools.append(del);
    }
    box.append(row);
  });
@@ -452,15 +481,22 @@ $("query").oninput=()=>renderHistory(false);
 
 const dialog=$("correction"), draft=$("draft");
 let editing=null, pending=null;
-function openEditor([,,,text,raw,polish,id,first,corrected,remember,seconds]){
+function openEditor([,,,text,raw,polish,id,first,corrected,remember,seconds,transcript],kind){
  if(playing && id!==playing)send("stop-playback");
  $("editRecording").replaceChildren();
  if(seconds)$("editRecording").append(clip(id,seconds));
- editing={id,text,original:raw||text,corrected};
+ const asr=kind==="asr";
+ editing={id,text,original:raw||text,corrected,kind,asr,clearing:false};
+ dialog.classList.toggle("asr",asr);
+ $("editTitle").textContent=asr?"识别纠错":"润色纠错";
+ $("editHint").textContent=asr?"回听录音，按实际说法校对，保留口头语和重复。确认后仅用于识别训练。":
+   "修改后的正文将作为润色训练的标准答案。已确认的逐字稿和其他应用中的文字保持不变。";
+ $("draftLabel").textContent=asr?"逐字稿":"润色定稿";
+ $("clearAsr").hidden=!asr || !transcript;
  $("original").textContent=editing.original;
  $("firstLabel").textContent=["applied","partial","reviewed"].includes(polish)?"首次 AI 润色":"首次输出";
  $("firstPolish").textContent=first||text;
- draft.value=text;
+ draft.value=asr?transcript||raw:text;
  $("remember").checked=!corrected || !!remember;
  $("addWord").checked=false;
  $("replacement").hidden=true;
@@ -476,12 +512,15 @@ function useOriginal(){
 }
 function syncEditor(){
  if(!editing)return;
- const ready=config.state===1, saving=pending?.action==="correct";
+ const ready=config.state===1, saving=!!pending && pending.action!=="repolish";
+ const {asr,clearing}=editing;
  const error=editing.error || (draft.value.length>draft.maxLength?"文本超过 32000 个字符，请缩短后再试。":"");
  const unavailable=!config.polish?"请在偏好设置中开启自动润色":!ready || !config.polishBackend?"润色服务暂不可用":"";
  const locked=!!pending, invalid=!draft.value.trim() || draft.value.length>draft.maxLength;
- draft.readOnly=locked;
- $("restore").disabled=locked || draft.value===editing.original;
+ draft.readOnly=locked || clearing;
+ $("clearAsr").textContent=clearing?"保留标注":"撤销标注";
+ $("clearAsr").disabled=locked;
+ $("restore").disabled=locked || clearing || draft.value===editing.original;
  $("undoPreview").hidden=!editing.undo;
  $("undoPreview").disabled=locked;
  $("repolish").disabled=locked || invalid || !!unavailable;
@@ -491,12 +530,14 @@ function syncEditor(){
  $("addWord").disabled=locked || (!ready && !$("addWord").checked);
  $("addWord").parentElement.title=ready?"":"服务就绪后可加入词典";
  $("cancelEdit").disabled=saving;
- $("saveEdit").disabled=locked || invalid || (!ready && (config.state!==4 || $("addWord").checked));
+ $("saveEdit").textContent=clearing?"确认撤销":asr?"确认逐字稿":"保存润色";
+ $("saveEdit").disabled=locked || (!clearing && invalid) || (!ready && (config.state!==4 || $("addWord").checked));
  const status=$("editStatus");
  status.classList.toggle("error",!!error);
  status.textContent=error || (saving?"正在保存…":pending?"正在重新润色…":
    config.state===4 && $("addWord").checked?"服务暂不可用，取消加入词典后可单独保存。":
-   !ready && config.state!==4?"请等待本地服务空闲后保存。":"Ctrl+Enter 保存 · Esc 取消");
+   !ready && config.state!==4?"请等待本地服务空闲后保存。":
+   clearing?"将从识别训练集移除这条逐字稿，保留录音及润色定稿。":"Ctrl+Enter 保存 · Esc 取消");
 }
 // Suggest a short replacement only after the user opts in. Keep English words
 // intact and include context for a single changed Chinese character.
@@ -529,6 +570,10 @@ function draftChanged(){
  syncEditor();
 }
 draft.oninput=draftChanged;
+$("clearAsr").onclick=()=>{
+ editing.clearing=!editing.clearing;
+ editing.error="";syncEditor();
+};
 $("restore").onclick=()=>{draft.value=editing.original;draftChanged();draft.focus()};
 $("undoPreview").onclick=()=>{draft.value=editing.undo;draftChanged();draft.focus()};
 $("addWord").onchange=()=>{
@@ -555,17 +600,17 @@ function submitEdit(action){
  }
  pending={action,editor:editing};
  editing.error="";syncEditor();
- send(cmd+(action==="repolish" && useOriginal()?editing.original:draft.value));
+ send(cmd+(action==="clear-asr"?"":action==="repolish" && useOriginal()?editing.original:draft.value));
 }
-$("saveEdit").onclick=()=>submitEdit("correct");
+$("saveEdit").onclick=()=>submitEdit(editing.clearing?"clear-asr":editing.asr?"correct-asr":"correct");
 $("repolish").onclick=()=>submitEdit("repolish");
 $("cancelEdit").onclick=()=>dialog.close();
-dialog.oncancel=e=>{if(pending?.action==="correct")e.preventDefault()};
+dialog.oncancel=e=>{if(pending && pending.action!=="repolish")e.preventDefault()};
 dialog.onclose=()=>{
  if(dialog.open)return;
  if(playing)send("stop-playback");
  // The host may rebuild the list before acknowledging a save.
- const trigger=Array.from(document.querySelectorAll("section.active .edit")).find(b=>b.dataset.record===editing.id);
+ const trigger=Array.from(document.querySelectorAll("section.active .edit")).find(b=>b.dataset.record===editing.id && b.dataset.kind===editing.kind);
  (trigger || $("query")).focus({preventScroll:true});
  editing=null;
 };
@@ -581,8 +626,8 @@ function correctionResult(data){
  // A dismissed preview must never overwrite a newly opened edit of the same row.
  if(!dialog.open || editing!==editor)return syncEditor();
  if(data.correctionError)editing.error=data.correctionError;
- else if(action==="correct" && data.saved){
-   dialog.close();toast("纠错已保存");return;
+ else if(action!=="repolish" && data.saved){
+   dialog.close();toast(action==="clear-asr"?"已撤销逐字稿标注":editor.asr?"逐字稿已确认":"润色纠错已保存");return;
  }else if(action==="repolish" && data.preview?.trim()){
    const before=draft.value;
    draft.value=data.preview;draftChanged();

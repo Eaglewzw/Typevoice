@@ -33,6 +33,7 @@ data/corrections/*
 
 # Local voice history, recordings and correction memory
 训练数据/
+asr_sft.jsonl
 polish_sft.jsonl
 **/data/training/
 **/training/manifest.jsonl

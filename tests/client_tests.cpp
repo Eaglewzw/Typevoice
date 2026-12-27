@@ -27,6 +27,9 @@ int main() {
     auto saved = load_history_file();
     assert(saved.size() == 3 && saved[2].text == rows[2].text);
     assert(saved[2].polish_status == "applied" && saved[2].raw_text == "原文");
+    assert(saved[2].asr_corrected_text.empty());
+    assert(std::filesystem::status(history).permissions() ==
+           (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
 
     Config cfg;
     assert(cfg.save_audio);
@@ -58,6 +61,7 @@ int main() {
     assert(read_wav(file,pcm,error) && pcm == sample);
     HistoryEntry e;
     e.id = id;
+    e.language = "Chinese";
     e.text = "录音测试\n第二行";
     e.raw_text = "录音\\测试\"原文\"";
     e.polish_status = "applied";
@@ -66,16 +70,25 @@ int main() {
     const auto root = training_directory(), clip = root / "audio" / file.filename();
     const auto manifest = root / "manifest.jsonl";
     const auto sft = root / "polish_sft.jsonl";
+    const auto asr = root / "asr_sft.jsonl";
     auto read = [](const std::filesystem::path& path) {
         std::ifstream in(path);
         assert(in);
         return std::string(std::istreambuf_iterator<char>(in), {});
     };
     using nlohmann::json;
-    auto verify = [&](json answer) {
+    auto verify = [&](json answer, json transcript = nullptr) {
         const json expected = {{"audio","audio/" + file.filename().string()}, {"raw_text",e.raw_text},
+                               {"asr_corrected_text",transcript},
                                {"polished_text",e.text}, {"corrected_text",answer}};
         assert(json::parse(read(manifest)) == expected);
+        if (transcript.is_null()) {
+            assert(read(asr).empty());
+        } else {
+            const json pair = {{"audio",expected["audio"]},
+                               {"text","language Chinese<asr_text>" + transcript.get<std::string>()}};
+            assert(json::parse(read(asr)) == pair);
+        }
         if (answer.is_null()) return assert(read(sft).empty());
         const json messages = {{{"role","user"},{"content",e.raw_text}},
                                {{"role","assistant"},{"content",answer}}};
@@ -88,20 +101,31 @@ int main() {
     assert((std::filesystem::status(manifest).permissions() & std::filesystem::perms::all) ==
            (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
     assert(std::filesystem::status(sft).permissions() == std::filesystem::status(manifest).permissions());
+    assert(std::filesystem::status(asr).permissions() == std::filesystem::status(manifest).permissions());
     assert((std::filesystem::status(root).permissions() & std::filesystem::perms::all) ==
            std::filesystem::perms::owner_all);
     assert(write_training_data(edited));
     verify(nullptr);
-    auto ignored = e;
-    ignored.id = unique_entry_id();
-    assert(save_recording(ignored.id, sample));
+    // Confirming an accurate transcript is intentional, even with no text change.
+    edited.back().asr_corrected_text = e.raw_text;
+    assert(save_history_file(edited) && write_training_data(load_history_file()));
+    verify(nullptr, e.raw_text);
+    assert(read_corrections().empty());
+    auto unpolished = e;
+    unpolished.id = unique_entry_id();
+    unpolished.language.clear();
+    unpolished.asr_corrected_text = "呃，我我说";
+    assert(save_recording(unpolished.id, sample));
     for (auto status : {"skipped", "failed", "memory", "partial", "protected"}) {
-        ignored.polish_status = status;
-        assert(write_training_data({e, ignored}));
-        verify(nullptr);
+        unpolished.polish_status = status;
+        assert(write_training_data({unpolished}));
+        assert(json::parse(read(manifest)).at("polished_text").is_null());
+        assert(json::parse(read(asr)).at("text") == "language None<asr_text>呃，我我说");
+        assert(read(sft).empty());
     }
-    assert(!std::filesystem::exists(root / "audio" / (ignored.id + ".wav")));
-    assert(remove_recording(ignored.id));
+    assert(remove_recording(unpolished.id));
+    assert(!std::filesystem::exists(root / "audio" / (unpolished.id + ".wav")));
+    edited.back().asr_corrected_text.clear();
     assert(save_correction({id, e.raw_text, e.text, e.text, "Chinese", true}));
     assert(write_training_data(edited));
     verify(nullptr);
@@ -110,30 +134,55 @@ int main() {
     assert(save_history_file(edited));
     assert(write_training_data(load_history_file()));
     verify(edited.back().text);
+    const auto original_sft = read(sft);
+    const std::string spoken = "呃，我我说:\"测试\"\n还有\\斜线";
+    edited.back().asr_corrected_text = spoken;
+    assert(save_history_file(edited));
+    edited = load_history_file();
+    assert(edited.back().asr_corrected_text == spoken && edited.back().raw_text == e.raw_text);
+    assert(edited.back().polish_status == "applied" && write_training_data(edited));
+    verify(edited.back().text, spoken);
+    assert(read(sft) == original_sft);
     edited.back().text = "最新定稿";
     assert(save_correction({id, e.raw_text, e.text, edited.back().text, "Chinese", true}));
     assert(save_history_file(edited));
     assert(write_training_data(load_history_file()));
-    verify(edited.back().text);
+    verify(edited.back().text, spoken);
+    edited.back().asr_corrected_text = "第二次标注";
+    assert(write_training_data({edited.back(),edited.back()}));
+    verify(edited.back().text, "第二次标注");
     auto mismatch = edited.back();
     mismatch.raw_text = "不同的输入";
-    assert(write_training_data({mismatch}) && read(manifest).empty() && read(sft).empty());
-    assert(write_training_data(edited));
+    assert(write_training_data({mismatch}) && read(sft).empty());
+    assert(json::parse(read(manifest)).at("polished_text").is_null());
+    assert(json::parse(read(asr)).at("text") == "language Chinese<asr_text>第二次标注");
+    edited.back().asr_corrected_text.clear();
+    assert(save_history_file(edited) && write_training_data(load_history_file()));
     verify(edited.back().text);
+    edited.back().asr_corrected_text = spoken;
+    assert(write_training_data(edited));
+    verify(edited.back().text, spoken);
     // A conflicting file must not be overwritten or published in a new index.
+    const auto previous_manifest = read(manifest);
+    std::filesystem::remove(asr);
+    std::filesystem::create_symlink(history, asr);
+    assert(!write_training_data({}) && std::filesystem::is_symlink(asr));
+    assert(read(manifest) == previous_manifest && !read(sft).empty());
+    std::filesystem::remove(asr);
+    assert(write_training_data(edited));
     std::filesystem::remove(clip);
     std::filesystem::create_symlink(history, clip);
     assert(!write_training_data(edited) && std::filesystem::is_symlink(clip));
-    verify(edited.back().text);
+    verify(edited.back().text, spoken);
     std::filesystem::remove(clip);
     assert(write_training_data(edited));
-    verify(edited.back().text);
+    verify(edited.back().text, spoken);
     assert(read_wav(file,pcm,error) && pcm == sample);
     assert(remove_recording(id) && remove_recording(id));
-    assert(!std::filesystem::exists(clip) && write_training_data(edited) && read(manifest).empty());
+    assert(!std::filesystem::exists(clip) && write_training_data(edited) && read(manifest).empty() && read(asr).empty());
     assert(json::parse(read(sft))["messages"][1]["content"] == edited.back().text);
     edited.pop_back();
-    assert(write_training_data(edited) && read(sft).empty() && read(manifest).empty());
+    assert(write_training_data(edited) && read(sft).empty() && read(asr).empty() && read(manifest).empty());
     assert(!recording_seconds(id) && !std::filesystem::exists(file));
     std::filesystem::create_symlink(history, file);
     assert(!save_recording(id,sample) && !recording_seconds(id));

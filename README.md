@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Qwen3-ASR-1.7B Q4_1 识别 · Qwen3-4B Q8_0 润色 · CUDA / CPU · 整段纠错 · 本地词典
+  Qwen3-ASR-1.7B Q4_1 识别 · Qwen3-4B Q8_0 润色 · CUDA / CPU · <a href="GUIDE.md#5-历史和隐私">识别纠错与润色纠错</a> · 本地词典
 </p>
 
 <p align="center">

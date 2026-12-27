@@ -150,7 +150,7 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
            S_ISREG(src.st_mode) && src.st_dev == dst.st_dev && src.st_ino == dst.st_ino;
 }
 
-// Stage both exports before replacing either file. Readers always see
+// Stage all exports before replacing any file. Readers always see
 // complete JSON lines, even when a sync fails midway through the history.
 class TrainingFile {
     std::filesystem::path path_;
@@ -258,8 +258,7 @@ bool remove_recording(const std::string& id) {
     return (unlink(path.c_str()) == 0 || errno == ENOENT) && removed;
 }
 
-// The audio manifest preserves the first model output. The text-only
-// fine-tuning pairs use the latest saved correction as the sole target.
+// Keep both model outputs immutable. Only the user can supply training targets.
 bool write_training_data(const std::vector<HistoryEntry>& entries) {
     std::lock_guard lock(training_mutex);
     if (!std::getenv("HOME")) return false;
@@ -272,36 +271,51 @@ bool write_training_data(const std::vector<HistoryEntry>& entries) {
     std::map<std::string, const Correction*> by_id;
     for (const auto& edit : edits) by_id.emplace(edit.id, &edit);
 
-    TrainingFile manifest(root / "manifest.jsonl"), sft(root / "polish_sft.jsonl");
+    TrainingFile manifest(root / "manifest.jsonl"), asr(root / "asr_sft.jsonl"), polish(root / "polish_sft.jsonl");
     std::set<std::string> seen;
     for (const auto& entry : entries) {
         if (entry.id.empty() || entry.raw_text.empty() || !seen.insert(entry.id).second) continue;
         const auto it = by_id.find(entry.id);
         const Correction* edit = it == by_id.end() ? nullptr : it->second;
-        if (edit && edit->raw != entry.raw_text) continue;
+        const bool mismatch = edit && edit->raw != entry.raw_text;
+        if (mismatch) edit = nullptr;
         const auto& first = edit ? edit->polished : entry.text;
         // The memory checkbox controls retrieval only. Saving an unchanged
         // draft (e.g. to change that checkbox) is not a human correction.
         std::string target = "null";
         if (edit && edit->corrected != first) {
             target = "\"" + json_escape(edit->corrected) + "\"";
-            if (!sft.append("{\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape(entry.raw_text)
-                            + "\"},{\"role\":\"assistant\",\"content\":" + target + "}]}\n")) return false;
+            if (!polish.append("{\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape(entry.raw_text)
+                               + "\"},{\"role\":\"assistant\",\"content\":" + target + "}]}\n")) return false;
         }
-        if (first.empty() || (entry.polish_status != "applied" && entry.polish_status != "reviewed")
-            || !recording_seconds(entry.id)) continue;
+        // The recording can still be transcribed if polishing failed or was turned off.
+        if (!recording_seconds(entry.id)) continue;
         auto src = recording_path(entry.id);
         auto dst = audio / src.filename();
         // A real, portable directory tree without duplicating WAV data.
         // Never overwrite or follow an unrelated file at the target path.
         if (!same_file(src, dst) && link(src.c_str(), dst.c_str()) != 0) return false;
-        auto line = std::string("{\"audio\":\"audio/") + src.filename().string() +
-                    "\",\"raw_text\":\"" + json_escape(entry.raw_text) +
-                    "\",\"polished_text\":\"" + json_escape(first) +
-                    "\",\"corrected_text\":" + target + "}\n";
+        const auto audio_field = "{\"audio\":\"audio/" + src.filename().string() + "\"";
+        const auto& transcript = entry.asr_corrected_text;
+        std::string confirmed = "null";
+        if (transcript.find_first_not_of(" \r\n\t") != std::string::npos) {
+            const auto& lang = entry.language;
+            const bool known = !lang.empty() && g_ascii_isalpha(lang.front()) &&
+                               std::all_of(lang.begin(), lang.end(), [](char c) { return g_ascii_isalpha(c) || c == ' '; });
+            const auto text = "language " + (known ? lang : "None") + "<asr_text>" + transcript;
+            if (!asr.append(audio_field + ",\"text\":\"" + json_escape(text) + "\"}\n")) return false;
+            confirmed = "\"" + json_escape(transcript) + "\"";
+        }
+        const bool complete = !mismatch && !first.empty() &&
+                              (entry.polish_status == "applied" || entry.polish_status == "reviewed");
+        auto line = audio_field + ",\"raw_text\":\"" + json_escape(entry.raw_text) +
+                    "\",\"asr_corrected_text\":" + confirmed +
+                    ",\"polished_text\":" + (complete ? "\"" + json_escape(first) + "\"" : "null") +
+                    ",\"corrected_text\":" + target + "}\n";
         if (!manifest.append(line)) return false;
     }
-    return manifest.finish() && sft.finish() && manifest.publish() && sft.publish();
+    return manifest.finish() && asr.finish() && polish.finish() &&
+           asr.publish() && polish.publish() && manifest.publish();
 }
 
 bool play_recording(const std::string& id, const std::atomic<unsigned>& generation, unsigned token) {

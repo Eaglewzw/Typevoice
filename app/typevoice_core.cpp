@@ -295,7 +295,7 @@ std::vector<HistoryEntry> load_history_file() {
 
         std::vector<size_t> tabs;
         size_t pos = 0;
-        while (tabs.size() < 7) {
+        while (tabs.size() < 8) {
             size_t t = line.find('\t', pos);
             if (t == std::string::npos) break;
             tabs.push_back(t);
@@ -303,7 +303,7 @@ std::vector<HistoryEntry> load_history_file() {
         }
 
         if (tabs.size() >= 6) {
-            // 7-field format: id, date, timestamp, language, latency_ms, text, raw_text
+            // Original seven fields, then optional polish status and confirmed transcript.
             HistoryEntry e;
             e.id = line.substr(0, tabs[0]);
             e.date = line.substr(tabs[0] + 1, tabs[1] - tabs[0] - 1);
@@ -312,7 +312,9 @@ std::vector<HistoryEntry> load_history_file() {
             e.latency_ms = line.substr(tabs[3] + 1, tabs[4] - tabs[3] - 1);
             e.text = decode_history_text(line.substr(tabs[4] + 1, tabs[5] - tabs[4] - 1));
             e.raw_text = decode_history_text(line.substr(tabs[5]+1, tabs.size() > 6 ? tabs[6]-tabs[5]-1 : std::string::npos));
-            if (tabs.size() > 6) e.polish_status = line.substr(tabs[6]+1);
+            if (tabs.size() > 6)
+                e.polish_status = line.substr(tabs[6]+1, tabs.size() > 7 ? tabs[7]-tabs[6]-1 : std::string::npos);
+            if (tabs.size() > 7) e.asr_corrected_text = decode_history_text(line.substr(tabs[7]+1));
             if (e.id.empty()) e.id = "entry-" + std::to_string(++legacy_idx);
             items.push_back(std::move(e));
         } else if (tabs.size() >= 5) {
@@ -341,7 +343,8 @@ std::vector<HistoryEntry> load_history_file() {
     return items;
 }
 
-static void write_history_row(std::ostream& f, const HistoryEntry& entry) {
+static bool write_history_row(int fd, const HistoryEntry& entry) {
+    std::ostringstream f;
     f << sanitize_tsv_field(entry.id) << '\t'
       << sanitize_tsv_field(entry.date) << '\t'
       << sanitize_tsv_field(entry.timestamp) << '\t'
@@ -349,18 +352,22 @@ static void write_history_row(std::ostream& f, const HistoryEntry& entry) {
       << sanitize_tsv_field(entry.latency_ms) << '\t'
       << encode_history_text(entry.text) << '\t'
       << encode_history_text(entry.raw_text) << '\t'
-      << sanitize_tsv_field(entry.polish_status) << '\n';
+      << sanitize_tsv_field(entry.polish_status);
+    if (!entry.asr_corrected_text.empty()) f << '\t' << encode_history_text(entry.asr_corrected_text);
+    f << '\n';
+    const auto row = std::move(f).str();
+    return write(fd, row.data(), row.size()) == static_cast<ssize_t>(row.size());
 }
 
 bool save_history_file(const std::vector<HistoryEntry>& entries) {
     auto path = history_file_path();
     if (path.empty()) return false;
     ensure_parent_dir(path);
-    auto temp = path + ".tmp";
-    std::ofstream f(temp, std::ios::trunc);
-    for (const auto& entry : entries) write_history_row(f, entry);
-    f.close();
-    if (f && rename(temp.c_str(), path.c_str()) == 0) return true;
+    auto temp = path + ".XXXXXX";
+    int fd = mkstemp(temp.data()); // private even when started outside the user service
+    if (fd < 0) return false;
+    bool ok = std::all_of(entries.begin(), entries.end(), [fd](const auto& e) { return write_history_row(fd, e); });
+    if (close(fd) == 0 && ok && rename(temp.c_str(), path.c_str()) == 0) return true;
     unlink(temp.c_str());
     return false;
 }
@@ -369,10 +376,10 @@ bool append_history_file(const HistoryEntry& entry) {
     auto path = history_file_path();
     if (path.empty()) return false;
     ensure_parent_dir(path);
-    std::ofstream f(path, std::ios::app);
-    write_history_row(f, entry);
-    f.close();
-    return bool(f);
+    int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    bool ok = write_history_row(fd, entry);
+    return close(fd) == 0 && ok;
 }
 
 bool export_history_markdown(const std::vector<HistoryEntry>& entries, const std::string& path) {

@@ -62,6 +62,7 @@ struct HistoryEntry {
     std::string text;
     std::string polish_status;
     std::string raw_text;    // original unpolished ASR transcript (for fine-tuning dataset)
+    std::string asr_corrected_text; // verbatim transcript, empty until explicitly confirmed
 };
 
 struct AudioDeviceInfo {
