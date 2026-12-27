@@ -99,6 +99,21 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     return strip_think_tags(extract_openai_content(res->body));
 }
 
+const char* kLayoutPrompt = R"prompt(只判断语音转写的排版。输出一个大写字母 A 或 B。
+A：短句、闲聊、单个事件、同一处修改的背景或解释、比较同一件事的不同版本、只提到多个问题却没有列出。
+B：能独立列出至少两项不同的问题、理由、建议、步骤或待办。没有编号或总起句也选 B。
+“原来那版更好，现在这版看着像动画，原来那版加些图会更真实。” A
+“因为测试环境没配好，所以显示的是旧版页面。” A
+“这份合同先别发，等我下午看完以后再发给客户，行吗？” A
+“请把封面照片换掉，其他地方不要动。” A
+“这个页面颜色太亮了，尤其是背景，能调暗一点吗？” A
+“界面颜色太亮，导出按钮点不了，启动也特别慢。” B
+“明天吃完早饭给我打电话，别忘了。” A
+“先在前台登记，拿到单子后交费，最后去窗口取件。” B
+“我想换个头像，原来那个太暗了，缩小了看不清。” A
+“我想改下简历，名字加粗，照片换新，教育经历写到前面。” B
+)prompt";
+
 enum class Polish { Failed, Applied, Reviewed, Protected };
 
 const char* polish_status(Polish result) {
@@ -120,14 +135,25 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
     }
 
     const auto prepared = typevoice::correct_terminology(raw_text);
-    const bool structured = typevoice::isStructuredRequest(prepared);
-    std::string sys_prompt = persona.buildSystemPrompt(prepared, active_app);
-    // A repeated salutation is meaningful even when the speaker stutters.
+    using typevoice::PolishLayout;
+    auto layout = typevoice::polishLayout(prepared);
+    // Decide only ambiguous longer utterances. Never pass the classifier's output
+    // through as text, and fall back to the combined prompt on an invalid reply.
+    if (layout == PolishLayout::Adaptive) {
+        auto format = call_local_llm(polish_host, polish_port, kLayoutPrompt, prepared + " /no_think", 8, true);
+        if (format == "B") layout = PolishLayout::Numbered;
+        else if (format == "A") layout = PolishLayout::Paragraph;
+    }
+    const bool structured = layout == PolishLayout::Numbered || layout == PolishLayout::Requirements;
+    std::string sys_prompt = persona.buildSystemPrompt(prepared, active_app, layout);
     const auto source = typevoice::prepare_dictation(prepared);
     std::string input = source;
-    const std::string structured_review = structured ? sys_prompt : "";
-    if (structured) sys_prompt += "\n\n请按示例格式分条改写以下原文，不要遗漏时间或要求，不要擅自改变操作对象。";
-    else sys_prompt += "\n本次听写的内容高于历史习惯和示例。保留句首称呼一次，不得省略请求的动作或改动事实。";
+    if (layout == PolishLayout::Requirements)
+        sys_prompt += "\n请按示例格式分条改写以下原文，不要遗漏时间或要求，不要擅自改变操作对象。";
+    if (!structured) {
+        sys_prompt += "\n本次听写优先于历史习惯和示例。只输出成稿，不输出标签或“输出：”。";
+        if (layout == PolishLayout::Paragraph) sys_prompt += "本次按情况 A 整理为自然段，不要编号。";
+    }
     if (structured) {
         // Only disambiguate this ASR homophone in a UI correction request.
         if (input.find("纠错") != std::string::npos && input.find("点击") != std::string::npos) {
@@ -139,36 +165,44 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
                 pos += sizeof("历史记录页") - 1;
             }
         }
-        input = "原文：" + input + "\n改写：";
     }
-    if (!structured) sys_prompt += "\n严禁翻译。中文句子保留中文，英语句子保留英语，技术名词和型号按原文书写。";
+    const auto review_input = layout == PolishLayout::Requirements ? "原文：" + input + "\n改写：" : input;
+    if (layout == PolishLayout::Requirements) input = review_input;
+    else if (layout == PolishLayout::Numbered) input = "原文：" + input + "\n排版：";
+    else input = "<asr>" + input + "</asr>";
     const int limit = std::clamp(static_cast<int>(raw_text.size()), 512, 2048);
     auto acceptable = [&](const std::string& text) {
         return !text.empty() && text.size() <= raw_text.size() * 2 + 64;
     };
-    auto cleaned = call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", limit, structured);
+    auto normalize = [&](std::string text) {
+        // A model can echo the entire input immediately before the actual list.
+        // Never discard a shorter introduction, and still check all facts below.
+        const auto list = text.find("\n1. ");
+        if (structured && list != text.npos && trim(text.substr(0, list)) == source &&
+            text.find("\n2. ", list) != text.npos)
+            text.erase(0, list + 1);
+        return typevoice::normalize_dictation(typevoice::collapse_address(text), true);
+    };
+    auto cleaned = normalize(call_local_llm(polish_host, polish_port, sys_prompt, input + " /no_think", limit, structured));
     if (!acceptable(cleaned)) return prepared;
-    cleaned = typevoice::normalize_dictation(typevoice::collapse_address(cleaned), true);
     auto needs_review = [&](const std::string& draft) {
         if (structured && source.find("点击纠错") != source.npos && draft.find("纠错") == draft.npos)
             return true;
-        return typevoice::semantic_risk(source, draft, structured);
+        const bool numbered = (draft.starts_with("1. ") || draft.find("\n1. ") != draft.npos) &&
+                              draft.find("\n2. ") != draft.npos;
+        if ((structured && !numbered) || (layout == PolishLayout::Paragraph && numbered)) return true;
+        if (draft.starts_with("输出：") || draft.starts_with("<asr>") || draft.ends_with("</asr>")) return true;
+        return typevoice::semantic_risk(source, draft, structured || numbered);
     };
     if (needs_review(cleaned)) {
         // Retry from the source without the rejected draft.
         // Keep the original if the review still changes important details.
-        std::string review = structured ? structured_review : "你是听写校对员。严格保留原意，只做最少的口语整理。"
-            "保留开头的称呼一次、请求的动作、疑问和语气。不要改换人称，保留原有的咱们、我们、你们等主语。保留时间、数字、条件、否定、暂缓和先后关系。"
-            "去除无意义的填充词和口吃重复，明确的数值用阿拉伯数字，保留约数原文。若明确改口，只保留最后的数值及对应的单位和对象，删去被纠正的内容。"
-            "禁止回答、扩写或概括。仅输出原语言成稿。"
-            "例如“原本计划买2台电脑，不对，改成4台，先不要付款。”写成“计划买4台电脑，先不要付款。”";
+        std::string review = persona.buildSystemPrompt(prepared, active_app, layout, true);
         if (structured && source.find("点击纠错") != source.npos)
             review += "\n只输出编号后的需求。保留原文中的“纠错”功能及其操作范围，不要遗漏其他要求。";
         if (typevoice::semantic_detail::language_changed(source, cleaned))
             review += "\n禁止翻译，务必沿用原文语言。中文句子保留中文，英文句子保留英文。";
-        auto retry = typevoice::collapse_address(
-            call_local_llm(polish_host, polish_port, review, input + " /no_think", limit, true));
-        retry = typevoice::normalize_dictation(retry, true);
+        auto retry = normalize(call_local_llm(polish_host, polish_port, review, review_input + " /no_think", limit, true));
         if (!acceptable(retry) || needs_review(retry)) {
             status = Polish::Protected;
             return source;

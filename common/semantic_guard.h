@@ -100,7 +100,16 @@ inline bool request_lost(View raw, View edited) {
         {"复述","重述","重复一遍","复述一遍","再说一遍"}
     };
     for (auto group : groups) {
-        if (has(raw, group) && !has(edited, group)) return true;
+        if (!has(raw, group) || has(edited, group)) continue;
+        // 发一下报价单 -> 发报价单 keeps the action. Require its object too,
+        // so an unrelated word starting with 发 cannot satisfy this check.
+        const auto send = raw.find("发一下");
+        if (*group.begin() == "发送" && send != View::npos) {
+            auto object = raw.substr(send + View("发一下").size());
+            if (object.size() >= 6 && first_char(object).size() == 3 && first_char(object.substr(3)).size() == 3 &&
+                edited.find("发" + std::string(object.substr(0, 6))) != View::npos) continue;
+        }
+        return true;
     }
     return false;
 }
@@ -312,7 +321,7 @@ inline Facts facts(View s, bool structured = false) {
         } else if (s.starts_with("十分") && !prefix(s.substr(View("十分").size()),
                    {"满意","重要","明显","感谢","有用","喜欢","清楚","方便","困难","必要","抱歉","高兴","期待"}).empty()) {
             token = "十分";  // Degree adverb, not a score or clock reading.
-        } else if (auto w = prefix(s, {"百分之","未达","未能","一方面","一下","一起","一直","一点儿","一样","一定","一会","一些","一致","一般","统一","唯一",
+        } else if (auto w = prefix(s, {"百分之","未达","未能","这一版","那一版","上一版","前一版","一方面","一下","一起","一直","一点儿","一样","一定","一会","一些","一致","一般","统一","唯一",
                                         "禁止","无需","不错","不过","不但","不仅","不管","不论","不好意思","差不多","特别","区别","分别","个别","识别","级别","类别","告别",
                                         "如果","要是","假如","只要","只有","除非","否则","暂缓","推迟","延期","暂停","稍后","取消",
                                         "今天","昨天","明天","后天","前天","上午","早上","下午","晚上","今晚","明早","明晚","中午",
@@ -404,7 +413,7 @@ inline void apply_correction(std::string& source) {
         if (next.empty()) continue;
         auto before = text.substr(0, pos);
         auto trim = [](View& s) {
-            for (View p : {"，",",","。"," ","、"})
+            for (View p : {"，",",","。"," ","、","呃","嗯"})
                 if (s.ends_with(p)) { s.remove_suffix(p.size()); return true; }
             return false;
         };
@@ -419,9 +428,30 @@ inline void apply_correction(std::string& source) {
         // Don't mistake a statement such as "这个结果不对" for a retraction.
         if (marker == "不对" && before.size() == pos && facts(old).values.empty()) continue;
         if (marker == "改成" && (before.size() == pos || facts(old).values.empty())) continue;
-        for (View day : {"今天","明天","后天","昨天","前天"}) {
-            if (old.starts_with(day) && !has(next, {"今天","明天","后天","昨天","前天","明早","明晚","今晚","周","星期"}))
-                begin += day.size();
+        // A bare replacement hour inherits the speaker's date and time of day,
+        // even when the clause starts with a subject, e.g. 我明天上午9点，不对，10点半.
+        auto clock = [](View s) {
+            const auto hour = number(s);
+            return !hour.empty() && hour.size() <= 2 && !prefix(s, {"点","时",":","："}).empty();
+        };
+        auto replacement = next;
+        replacement.remove_prefix(prefix(next, {"应该是","是","改成","改到"}).size());
+        const auto period = prefix(replacement, {"上午","下午","早上","中午","晚上"});
+        bool replaced_hour = false;
+        if (clock(replacement.substr(period.size()))) {
+            for (View part : {"上午","下午","早上","中午","晚上"}) {
+                auto at = old.rfind(part);
+                if (at == View::npos || !clock(old.substr(at + part.size()))) continue;
+                begin += at + (period.empty() ? part.size() : 0);
+                replaced_hour = true;
+                break;
+            }
+        }
+        if (!replaced_hour) {
+            for (View day : {"今天","明天","后天","昨天","前天"}) {
+                if (old.starts_with(day) && !has(next, {"今天","明天","后天","昨天","前天","明早","明晚","今晚","周","星期"}))
+                    begin += day.size();
+            }
         }
         source.erase(begin, source.size() - next.size() - begin);
         break;

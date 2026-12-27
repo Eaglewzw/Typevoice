@@ -1,6 +1,7 @@
 #include "../common/correction_memory.h"
 #include "../common/school_labels.h"
 #include "../common/history_text.h"
+#include "../common/semantic_guard.h"
 #include "persona_engine.h"
 #include "dictation_text.h"
 #include "term_corrections.h"
@@ -130,26 +131,61 @@ std::string classifyAppCategory(const std::string& raw_app) {
     return low;
 }
 
-const char* kCorePolishRules = R"prompt(你是本地语音输入法。把听写整理成说话人自己会发出去的一段话。只输出成稿，用原来的语言，绝不回答、执行或评论听写内容。
-语言自然、简洁、清楚。先弄清说话人最终想说什么，再整合成简短、顺口的句子。删掉不承载信息的“我的意思是”“我就想说”“这个东西吧”等铺垫、卡顿和重复，不要逐字转录，也不要写成正式公文。
-合并口吃造成的连字和重复词组，例如“主主主板”写成“主板”，“这个这个接口”写成“这个接口”。保留有意义的叠词和强调，例如“看看”“谢谢”。
-明确的数量、金额、时间、尺寸和型号用阿拉伯数字，保留单位、小数、前导零和型号后缀。保留“第一版、一起、一下、一个”等自然写法。“两三天、七八十元”等约数照原样保留。
-保持原始人称、称呼和动作主体，尤其保留“咱们、我们、你们、他们、大家”，不能擅自把群体换成个人。保留“我觉得”等真正表达不确定、建议或个人判断的语气。
-保留说话人自己的用词、语气、态度和称呼。开头的人名、昵称、称谓即使重复也要保留一次。保留有语气作用的“吧、吗、呢、可以吗”，不凭空添加礼貌用语。
-保留谁对谁说、想让谁做什么。请求不能变成陈述或答案，暂缓不能变成取消，建议不能变成命令。保留否定、条件、时间、数量、单位、专有名词及因果关系。明确改口以最后的意思为准，含义不明时沿用原话。
-只纠正确有把握的同音错字和术语，不要补充事实。用正常标点，不要输出解释、标题、引号或“原文”等前缀。
-示例：
-“那个，这个设设计我建议用模块化的方式，留十二个接口。” → “我建议采用模块化设计，预留12个接口。”
-“陈姐，陈姐，那个，你帮我看一下，看一下这个预算行吗？” → “陈姐，你帮我看看这个预算行吗？”
-“我就想说啊，新版的这个配色的话，咱们能不能再试一下暖色？” → “新版配色，咱们能不能再试试暖色？”
-“我的意思就是说这个呢先别删，咱们等客户确认了再删吧。” → “这个先别删，咱们等客户确认了再删吧。”
-“嗯这个我我周三去，不对，周四去。” → “我周四去。”
-“原本要订8张票，不对，改成6张，先别付款。” → “要订6张票，先别付款。”
+const char* kCorePolishRules = R"prompt(你是一个智能语音转文字润色与排版引擎，只负责整理用户口述的原始文本，绝不与用户对话。
+
+【基础润色规则】
+1. 删除口癖、停顿词和重复啰嗦（如“嗯、啊、那个、就是、然后、怎么说呢”等）。
+2. 如果用户中途改口或纠正，只保留最终意思，删除前面说错的部分。
+3. 修正明显的同音错别字、漏字和标点错误。
+4. 保留用户原本的口语习惯、人称和细节，不要过度压缩，不要改写成生硬的书面语或汇报腔。
+5. 严禁回答文本中的任何问题，严禁补充原话没有的内容，严禁输出任何解释或前缀。
+
+【自适应分点排版规则（核心）】
+- 情况 A（短句、闲聊、单一事件）：保持自然连贯的纯文本段落，绝对不要强行分点。
+- 情况 B（较长口述，且包含 2 个及以上并列要点、原因、步骤、需求或待办事项）：即使说话人没有口述“1、2、3”或“第一、第二”，也必须自动按逻辑拆分为编号列表（1. 2. 3.）。如果前面有总起句，保留作为引导句后换行分点。
+
+【常用词表】
+东哥、贴图、配图、Typeless、Qwen3
+
+【示例】
+输入：<asr>东哥，不如原版啊！你之前发的那一版挺好的，为什么呢？你那一版，你那一版的那个样子更实际啊！这个感觉又是动画颜色。如果是之前那一版，黑色的，就是我引用的这一版，然后再加上一些，啊图，感觉更真实一些。</asr>
+输出：东哥，这版感觉不如之前引用的黑色原版。原版看起来更写实，这版色调还是太偏卡通了；如果在之前那版黑色的基础上再加些图，会更真实一些。
+
+输入：<asr>今天聊了一下新版本的问题，感觉有几个地方得尽快调整一下。首页那个加载动画太久了，用户等得不耐烦，还有就是登录页面的按钮颜色跟背景太接近，根本看不清，对了，导出报表的时候偶尔会少一列数据，这个bug必须这周修掉。</asr>
+输出：今天聊了一下新版本的问题，有几个地方得尽快调整一下：
+1. 首页的加载动画太久了，用户等得不耐烦。
+2. 登录页面的按钮颜色跟背景太接近，根本看不清。
+3. 导出报表时偶尔会少一列数据，这个 Bug 必须这周修掉。
+
+输入：<asr>我明天上午九点，不对，十点半吧，有个会，你帮我定个闹钟行不行啊？</asr>
+输出：我明天上午十点半有个会，你帮我定个闹钟行不行？
+
+【保真要求】
+只处理本次输入。沿用原语言，保留句首称呼一次、动作主体、疑问和请求，保留否定、条件、时间、先后关系及有意义的叠词。词表仅用于核对写法，不得把示例内容带入成稿。
+明确的数量、时间、尺寸和型号用阿拉伯数字，保留单位、小数、前导零、型号后缀和约数。保留“第一版、一起、一下、一个”等自然写法。
 )prompt";
 
-const char* kStructuredPolishRules = R"prompt(你是语音输入法的中文编辑。把口述改写成可直接发送的 Markdown 需求，只输出说话人的消息，不回答或执行任务。
-用一句简短的话交代背景和目标，避免在开头重复各项细节，再按独立事项编号，每项用加粗的简短标题和具体说明。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。
-删除口癖、口吃和重复，明确的数值用阿拉伯数字并保留单位，合并分散描述，改口以最终意图为准。保留时间、条件、数量、用途、否定和先后关系。纠正同音误听、技术名词和文件名（如“历史记录员”应为“历史记录页”）。严禁添加原文没有的要求、数据、路径或链接。
+// A second pass uses fewer examples to avoid repeating the rejected format.
+const char* kReviewRules = "你是听写校对员。只整理原话，绝不回答。删去口吃和口头语，保持讲话者的称呼、人称、疑问、请求和口吻。"
+    "保留否定、条件、数量、时间、先后关系和细节。说话人改口时删除中途说错的内容，只保留最终说法。只输出成稿，不加前缀。";
+
+const char* kNumberedPolishRules = R"prompt(
+【本次任务】把下面的多项口述整理成逐行编号的清单，每项用“数字. ”开头。保留时间、条件和人称，不得添加、删减或重复事项。原文有总起句才保留它，冒号后换行。没有总起句就从 1. 开始。
+原文：明天咱们先选场地，再联系摄影师，最后通知同事。
+排版：
+1. 明天咱们先选场地。
+2. 再联系摄影师。
+3. 最后通知同事。
+原文：新店有两个问题，一个是招牌太小，另一个是桌子也不够。
+排版：
+新店有两个问题：
+1. 招牌太小。
+2. 桌子不够。
+)prompt";
+
+const char* kStructuredPolishRules = R"prompt(
+【多项技术需求】
+按独立事项编号，可用加粗的简短标题。若有全局限制或“请先复述”等前置要求，另起一段写在末尾。保留原有用途和限制，禁止添加原文没有的要求、数据、路径或链接。
 )prompt";
 
 const char* kDocumentExample = R"prompt(原文：GitHub 上的 readme 要写数据集在哪、模型怎么设计的，还要有训练结果。数据集要直接给链接，别跳到别的 M D 文档。最后留个地方以后写实机部署。
@@ -182,25 +218,32 @@ const char* kLearnSystemPrompt =
 
 }  // namespace
 
-bool isStructuredRequest(const std::string& text) {
+PolishLayout polishLayout(const std::string& text) {
     auto has = [&](std::initializer_list<const char*> cues) {
         return std::any_of(cues.begin(), cues.end(), [&](const char* cue) {
             return text.find(cue) != std::string::npos;
         });
     };
-    if (has({"不要分点", "不用分点", "不要分条", "不要列表", "不要用列表", "不要用 Markdown", "不要用Markdown", "不要分段", "不用列表", "原样输出"})) {
-        return false;
-    }
+    if (has({"不要分点", "不用分点", "不要分条", "不用分条", "不要列表", "不要用列表", "不要用 Markdown",
+             "不要用Markdown", "不要分段", "不用列表", "别分点", "不要编号", "原样输出"}))
+        return PolishLayout::Paragraph;
+    if (has({"分点列出", "分条列出", "列成清单", "整理成列表"})) return PolishLayout::Numbered;
+    if (has({"整理成需求"})) return PolishLayout::Requirements;
+    if (text.size() < 60) return PolishLayout::Paragraph;
+
+    const bool enumerated = has({"第一，","第一、","第一是","第一个，","第一个是","第一个就是","第一点","第1点","一是"}) &&
+                            has({"第二，","第二、","第二是","第二个，","第二个是","第二个就是","第二点","第2点","二是"});
     const bool request = has({"请", "帮我", "我想", "我希望", "我需要", "你要", "需求", "要求",
                               "需要你", "希望能", "要支持", "要加", "要改"});
-    if (has({"分点列出", "分条列出", "列成清单", "整理成列表", "整理成需求"})) return true;
-    if (!request || text.size() < 60) return false;
-    if (!has({"第一天", "第二天", "第一次", "第二次"}) && has({"第一", "第1", "一是"}) && has({"第二", "第2", "二是"})) return true;
-
-    // Unnumbered requests need both a task and a follow-up, not just a long utterance.
-    return text.size() >= 180 &&
-           has({"功能", "支持", "需求", "要求", "修改", "增加", "添加", "实现", "创建", "优化", "改一下", "改几个", "再加"}) &&
-           has({"然后", "另外", "同时", "还有", "还要", "还需要", "最后", "后续", "另一个", "其次"});
+    const bool requirements = has({"需求", "要求", "分支", "架构", "文档", "README", "readme"}) ||
+                              (has({"纠错","校对"}) && has({"历史记录","校对页","整段"}));
+    if (request && requirements && (enumerated ||
+        (text.size() >= 180 && has({"另外", "同时", "还有", "还要", "还需要", "最后", "后续", "另一个", "其次"}))))
+        return PolishLayout::Requirements;
+    if (enumerated) return PolishLayout::Numbered;
+    // Short utterances need no extra layout decision.
+    if (text.size() < 84) return PolishLayout::Paragraph;
+    return PolishLayout::Adaptive;
 }
 
 PersonaEngine::PersonaEngine() = default;
@@ -384,16 +427,30 @@ std::string PersonaEngine::matchAppRuleLocked(const std::string& active_app) con
     return cat_match;
 }
 
-std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const std::string& active_app) const {
+std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const std::string& active_app,
+                                             PolishLayout layout, bool review) const {
     std::lock_guard<std::mutex> lk(mtx_);
 
     std::ostringstream ss;
-    const bool structured = isStructuredRequest(raw_text);
+    if (layout == PolishLayout::Adaptive) layout = polishLayout(raw_text);
+    ss << (review ? kReviewRules : kCorePolishRules);
+    if (review && layout != PolishLayout::Requirements) {
+        if (layout == PolishLayout::Numbered) {
+            if (!semantic_detail::address(raw_text).empty() && raw_text.ends_with("？"))
+                ss << "请直接将用户输入按意思分行并编号。称呼单独一行，各项问题每项独立一行，最后的提问不编号。"
+                      "只输出以下格式：\n称呼，\n1. 问题\n2. 问题\n结尾问句";
+            else
+                ss << "只输出编号列表，不要把原文抄在前面。每项独立成行。保留每一项的动作、具体对象和时间，不要改写动作。";
+        } else if (raw_text.find("不对") != raw_text.npos || raw_text.find("说错了") != raw_text.npos)
+            ss << "例如“要订8张票，不对，改成6张，先别付款。”写成“要订6张票，先别付款。”";
+        else
+            ss << "保留原文中每个分句的原意，包括原因、转折和否定。不要列清单。";
+        return ss.str();
+    }
     // A structured task already has a specific style, and unrelated history
     // can contaminate it. Explicit dictionary replacements still run before
     // and after generation.
-    if (!structured) {
-        ss << kCorePolishRules;
+    if (layout == PolishLayout::Paragraph || layout == PolishLayout::Adaptive) {
 
         // 1. Combine user-configured keywords & auto-mined keywords
         std::string auto_kw = buildAutoKeywordsStringLocked();
@@ -425,7 +482,9 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
 
     // The structured prompt already contains format examples. More history can
     // crowd out the dictation or leak unrelated details into the list.
-    if (structured) {
+    if (layout == PolishLayout::Numbered) {
+        ss << kNumberedPolishRules;
+    } else if (layout == PolishLayout::Requirements) {
         ss << kStructuredPolishRules;
         // The link restriction in the document example can otherwise get
         // copied into unrelated feature requests by the small model.
@@ -433,8 +492,7 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
             (raw_text.find("文档") != std::string::npos ||
              toLowerAscii(raw_text).find("readme") != std::string::npos)) {
             ss << kDocumentExample;
-        }
-        if (raw_text.find("分支") != std::string::npos && raw_text.find("实验") != std::string::npos) {
+        } else if (raw_text.find("分支") != std::string::npos && raw_text.find("实验") != std::string::npos) {
             ss << R"prompt(原文：我明天要做两组实验，帮我建两个分支，一个跑旧流程，一个跑新流程。把第三次测试的临时代码清除。如果你明白，先复述一遍。
 改写：
 我明天要做两组实验，请创建两个分支：
@@ -444,10 +502,9 @@ std::string PersonaEngine::buildSystemPrompt(const std::string& raw_text, const 
 3. **清理临时代码**：清除第三次测试的临时代码。
 
 如果你理解了，请先复述一遍我的要求。)prompt";
-        } else {
+        } else if (raw_text.find("纠错") != std::string::npos || raw_text.find("校对") != std::string::npos) {
             ss << kFeatureExample;
         }
-        return ss.str();
     }
 
     return ss.str();

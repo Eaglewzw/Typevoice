@@ -9,8 +9,9 @@
 
 namespace typevoice {
 
-// Keep conversational dictation on the lightweight proofreading path.
-bool isStructuredRequest(const std::string& text);
+// Only force a layout for clear cues. Let the model interpret ambiguous longer speech.
+enum class PolishLayout { Paragraph, Adaptive, Numbered, Requirements };
+PolishLayout polishLayout(const std::string& text);
 
 struct PersonaSnapshot {
     bool auto_learn = true;
@@ -37,7 +38,8 @@ public:
     void load();
 
     // Build personalized polishing system prompt for the current raw ASR utterance + active app
-    std::string buildSystemPrompt(const std::string& raw_text, const std::string& active_app = "") const;
+    std::string buildSystemPrompt(const std::string& raw_text, const std::string& active_app = "",
+                                  PolishLayout layout = PolishLayout::Adaptive, bool review = false) const;
 
     // Format spoken numbers and apply explicit dictionary replacements last.
     std::string applyUserReplacements(const std::string& text, bool polish = true) const;

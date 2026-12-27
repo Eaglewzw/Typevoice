@@ -78,6 +78,18 @@ int main() {
     CHECK(semantic_risk("明天三点开会。", "后天三点开会。"));
     CHECK(semantic_risk("明天下午三点开会。", "明天上午三点开会。"));
     CHECK(!semantic_risk("明天上午九点，不对，明天下午三点开会。", "明天15:00开会。"));
+    const std::string alarm = "我明天上午9点，不对，10点半吧，有个会，你帮我定个闹钟行不行啊？";
+    CHECK(!semantic_risk(alarm, "我明天上午10点半有个会，你帮我定个闹钟行不行？"));
+    CHECK(semantic_risk(alarm, "我上午10点半有个会，你帮我定个闹钟行不行？"));
+    CHECK(semantic_risk(alarm, "我明天下午10点半有个会，你帮我定个闹钟行不行？"));
+    CHECK(semantic_risk(alarm, "我明天上午9点有个会，你帮我定个闹钟行不行？"));
+    CHECK(!semantic_risk("明天下午5点，呃不对，是6点见。", "明天下午6点见。"));
+    CHECK(!semantic_risk("我明天上午9点，不对，下午3点见。", "我明天下午3点见。"));
+    CHECK(!semantic_risk("东哥，那一版，那一版配图更好。", "东哥，那版配图更好。"));
+    CHECK(semantic_risk("东哥，那一版配图更好。", "那版配图更好。"));
+    CHECK(semantic_risk("要第一版的图。", "要第二版的图。"));
+    CHECK(!semantic_risk("明天给客户发一下报价单，确认交期。", "1. 明天给客户发报价单。\n2. 确认交期。", true));
+    CHECK(semantic_risk("明天给客户发一下报价单，确认交期。", "1. 明天看报价单。\n2. 确认交期。", true));
     CHECK(semantic_risk("明天上午九点，不对，明天下午三点开会。", "明天上午9点开会。"));
     CHECK(!semantic_risk("明天上午九点不对明天下午三点开会", "明天下午3点开会。"));
     CHECK(!semantic_risk("带两份材料，明天上午九点，不对，下午三点开会。", "带2份材料，明天下午3点开会。"));

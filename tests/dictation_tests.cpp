@@ -1,8 +1,11 @@
 #include "persona_engine.h"
 
+#include <cstdlib>
 #include <iostream>
 
 int main() {
+    // Keep prompt checks independent of the user's private correction memory.
+    if (setenv("HOME", "/dev/null", 1) != 0) return 1;
     typevoice::PersonaEngine persona;
     const struct { const char* spoken; const char* expected; } cases[] = {
         {"请用S三控制X五。", "请用S3控制X5。"},
@@ -57,6 +60,30 @@ int main() {
     };
 
     int failed = 0;
+    using typevoice::PolishLayout;
+    const struct { const char* spoken; PolishLayout route; } layouts[] = {
+        {"东哥，你看一下配图行不行？", PolishLayout::Paragraph},
+        {"不要分点，今天有几个问题，页面打开得很慢，登录的时候还经常报错。", PolishLayout::Paragraph},
+        {"昨天试了一下，图片有点模糊，页面打开也太慢，导出的报告还少了一列。", PolishLayout::Adaptive},
+        {"东哥，之前那一版更真实，尤其是之前的颜色，换成现在这个色调就太像动画了。", PolishLayout::Adaptive},
+        {"第一，先把文件复制过来；第二，确认备份完成再修改。", PolishLayout::Numbered},
+        {"请帮我分条列出先备份，再升级。", PolishLayout::Numbered},
+        {"我需要你修改 README，第一，附上数据集链接；第二，展示模型架构。", PolishLayout::Requirements},
+    };
+    for (const auto& [spoken, route] : layouts) {
+        if (typevoice::polishLayout(spoken) != route) {
+            std::cerr << "Unexpected layout: " << spoken << "\n";
+            ++failed;
+        }
+        const auto prompt = persona.buildSystemPrompt(spoken);
+        auto missing = [&](const char* text) { return prompt.find(text) == std::string::npos; };
+        if (missing("【自适应分点排版规则（核心）】") || missing("东哥、贴图、配图、Typeless、Qwen3") ||
+            missing("我明天上午十点半有个会") || missing("导出报表时偶尔会少一列数据") ||
+            missing("这版感觉不如之前引用的黑色原版")) {
+            std::cerr << "Missing shared rules or examples.\n";
+            ++failed;
+        }
+    }
     for (auto [raw, expected] : cases) {
         auto result = persona.applyUserReplacements(raw);
         if (result != expected || persona.applyUserReplacements(result) != result) {
@@ -69,6 +96,7 @@ int main() {
         std::cerr << "Disabled polishing changed dictation or lost basic formatting.\n";
         ++failed;
     }
-    std::cout << std::size(cases) + 1 - failed << "/" << std::size(cases) + 1 << " dictation checks passed.\n";
+    const auto total = std::size(cases) + 1 + std::size(layouts) * 2;
+    std::cout << total - failed << "/" << total << " dictation checks passed.\n";
     return failed != 0;
 }
