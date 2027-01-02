@@ -9,7 +9,7 @@ Typevoice 面向 x86-64 Linux 的 X11 会话。默认使用与 [Windows 分支](
 | 语音识别 | [qwen3-asr-1.7b-q4_1.gguf](https://huggingface.co/Jaffe2718/Qwen3-ASR-GGUF) | 2.50 GB |
 | 文本润色 | [Qwen3-4B-Q8_0.gguf](https://huggingface.co/Qwen/Qwen3-4B-GGUF) | 4.28 GB |
 
-下文的命令均在仓库的 `TypevoiceDesktop/` 目录内执行。请先在仓库根目录运行 `cd TypevoiceDesktop`。脚本支持断点续传，按固定版本校验 SHA-256。重复执行时会校验已有文件。
+下文的命令均在仓库根目录内执行。脚本支持断点续传，按固定版本校验 SHA-256。重复执行时会校验已有文件。
 
 ```bash
 bash packaging/download_models.sh
@@ -45,7 +45,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 ## 3. 从源码构建
 
-Ubuntu / Debian 上需要 C++20、GNU Make 4.3 及以上、CMake 及 WebKitGTK 4.1 开发包。安装依赖后，在 `TypevoiceDesktop/` 内运行以下命令。已克隆引擎时跳过对应的 clone 命令。
+Ubuntu / Debian 上需要 C++20、GNU Make 4.3 及以上、CMake 及 WebKitGTK 4.1 开发包。安装依赖后，在仓库根目录运行以下命令。已克隆引擎时跳过对应的 clone 命令。
 
 ```bash
 sudo apt install git curl build-essential cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev nlohmann-json3-dev libx11-dev libxi-dev libxtst-dev libpulse-dev libasound2-dev libcurl4-openssl-dev
@@ -75,7 +75,7 @@ bash packaging/build_deb.sh
 
 ### 单独验证识别
 
-从 `TypevoiceDesktop/` 启动一个临时服务，使用独立端口并关闭润色。测试前确保显存足够。用 Ctrl+C 结束实例后再切换配置。
+在仓库根目录启动一个临时服务，使用独立端口并关闭润色。测试前确保显存足够。用 Ctrl+C 结束实例后再切换配置。
 
 ```bash
 server_cpp/typevoice-server --port 18080 --polish-port 0 --beam-size 3

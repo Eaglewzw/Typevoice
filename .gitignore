@@ -16,9 +16,9 @@ models/
 
 # Build outputs & binaries
 dist/
-/TypevoiceDesktop/packaging/deb_stage/
-/TypevoiceDesktop/app/typevoice
-/TypevoiceDesktop/server_cpp/typevoice-server
+packaging/deb_stage/
+app/typevoice
+server_cpp/typevoice-server
 *.o
 *.so
 *.so.*
@@ -27,7 +27,7 @@ dist/
 *.changes
 *.buildinfo
 
-# Private voice corrections in current and previous desktop layouts
+# Private voice corrections
 **/data/corrections/*
 !**/data/corrections/README.md
 
@@ -62,4 +62,4 @@ memory.jsonl
 
 # Local native intermediate files
 .build/
-/TypevoiceDesktop/app/*.d
+/app/*.d
