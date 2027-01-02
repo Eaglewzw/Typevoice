@@ -19,8 +19,7 @@ find_model() {
     fi
     for name in "$@"; do
         for dir in "${TYPEVOICE_MODEL_DIR:-$HOME/.local/share/typevoice/models}" \
-                   "$bindir/../models" "/opt/typevoice/models" \
-                   "$HOME/Python/Qwen3-ASR/TypevoiceDesktop/models"; do
+                   "$bindir/../models" "/opt/typevoice/models"; do
             if [[ -f "$dir/$name" ]]; then
                 printf '%s\n' "$dir/$name"
                 return

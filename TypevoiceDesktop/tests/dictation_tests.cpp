@@ -63,6 +63,9 @@ int main() {
         {"这个这个数字是十二，数量是二十四。", "这个数字是12，数量是24。"},
         {"这很很很好，太太太好了！", "这很好，太好了！"},
         {"谢谢谢谢，哈哈哈好好玩。", "谢谢谢谢，哈哈哈好好玩。"},
+        {"修改C 加加和c加加的推理代码，别动“C 加加”。", "修改C++和C++的推理代码，别动“C 加加”。"},
+        {"是否可以用 F P G A 而不是 N P U，再给我一个 T X T 文档，R A 你怎么看？", "是否可以用 FPGA 而不是 NPU，再给我一个 TXT 文档，RA 你怎么看？"},
+        {"A B 测试和 D V 包别乱合。", "A B 测试和 D V 包别乱合。"},
     };
 
     int failed = 0;
@@ -80,16 +83,23 @@ int main() {
         {"第一个指标和第二个指标有什么关系？", PolishLayout::Paragraph},
         {"第一个指标是统计界面打开前的等待时间，第二个指标是统计打开后的平均帧率。", PolishLayout::Numbered},
         {"第一个 score 应该是判断图片里有没有人，第二个 score 应该是判断人物有没有移动。", PolishLayout::Numbered},
+        {"第一个模块负责生成每天的计划，第二个程序负责把计划分发给负责执行的同事。", PolishLayout::Requirements},
+        {"我想问一个问题，以前我从来没想过要换工作，最近开始对别的行业有兴趣。究竟该继续深耕，还是说，换个方向试试？我一直认为坚持很重要，但又觉得自己喜欢新鲜事物。你怎么看？", PolishLayout::Paragraph},
+        {"我想知道为什么这句话会被分条？其实只是句子有点长，分条不合适。你能解释一下为什么它会被分条吗？", PolishLayout::Paragraph},
+        {"我想聊聊这个设计。昨天我看了原来的效果，也试了一下今天的版本，前者看起来更有层次，后者看起来更简单，但是我更喜欢之前的质感，因为它用的留白比较多，读起来也很舒服。", PolishLayout::Adaptive},
+        {"今天的测试发现几个问题。打开主页总是白屏，切换到登录页时按钮又点不了，导出最近的记录时日期那列会变成空白，另外还需要检查保存时会不会覆盖昨天的内容。", PolishLayout::Adaptive},
         {"我想知道厂房预计要到什么时候交付？仓库的使用面积究竟有多大？将来我们的设备应该怎么运到二楼？因为过道太窄了。", PolishLayout::Numbered},
         {"周一是开会，周二是出差，我能不能周三再过去？", PolishLayout::Paragraph},
         {"一、安装环境。二、检查版本。三、启动服务。", PolishLayout::Numbered},
-        {"有两个地方要改，首页图片很久才出来需要压缩，另外登录按钮的颜色要调深一点。", PolishLayout::Adaptive},
+        {"有两个地方要改，首页图片很久才出来需要压缩，另外登录按钮的颜色要调深一点。", PolishLayout::Numbered},
         {"导出压缩包时目录结构丢了好几层，登录页面的按钮看不清字，编辑器里给代码加注释的快捷键和系统快捷键冲突。", PolishLayout::Adaptive},
         {"第一，先把文件复制过来；第二，确认备份完成再修改。", PolishLayout::Numbered},
         {"请帮我分条列出先备份，再升级。", PolishLayout::Numbered},
         {"我需要你修改 README，第一，附上数据集链接；第二，展示模型架构。", PolishLayout::Requirements},
         {"我希望你对这个文件夹做一个分类，一个是当前电脑上运行的软件，一个是原理图和PCB在一起的文件夹，还有一个是键盘固件的文件夹。", PolishLayout::Requirements},
-        {"我需要你阅读这份工程单，然后的话协助我完成这里面的语音识别和润色的效果。当前我不满意满意的一个部分就是这个润色的效果，如果我输入一长段文字，哪怕语音识别的准确率达到80%，但是润色它并没有表达出好的效果，没有把我的画变成高度逻辑化或者分条展示的功能，反而只是照照你的版。你能帮我分析一下这是为什么吗？", PolishLayout::Requirements},
+        {"我需要你阅读这份工程单，然后的话协助我完成这里面的语音识别和润色的效果。当前我不满意满意的一个部分就是这个润色的效果，如果我输入一长段文字，哪怕语音识别的准确率达到80%，但是润色它并没有表达出好的效果，没有把我的画变成高度逻辑化或者分条展示的功能，反而只是照照你的版。你能帮我分析一下这是为什么吗？", PolishLayout::Adaptive},
+        {"阅读当前的一个工程文件代码，我希望你对这个工程文件代码做一些优化，但现阶段我不要求你对它进行修改，是跟我讨论方案，我发现它只能检测远距离小目标，我不能确定是否是由于参数量小导致它无法覆盖全频段。", PolishLayout::Paragraph},
+        {"另外，我不知道你这个模型的参数量上限是否决定了它只能做远距离目标的检测，如果需要的话，你可以增加参数量，让它从远到近都能识别到。", PolishLayout::Paragraph},
     };
     for (const auto& [spoken, route] : layouts) {
         if (typevoice::polishLayout(spoken) != route) {
@@ -119,6 +129,45 @@ int main() {
           "Unrelated link constraint");
     using typevoice::layoutMatches;
     using typevoice::spokenList;
+    check(spokenList("有两个地方要改，首页图片需要压缩，另外，登录按钮颜色要调深。") ==
+          "有两个地方要改：\n1. 首页图片需要压缩。\n2. 登录按钮颜色要调深。", "Declared pair with a boundary");
+    check(spokenList("有两个问题，等大家都到了我们再聊。").empty(), "Unexpanded pair");
+    check(typevoice::parallelIntent("请把表头对齐，另外还需要检查导出文件的编码。"), "Separate actions");
+    check(!typevoice::parallelIntent("我在想，这个问题，你怎么看，然后，我也想听听你的意见。"), "Pauses aren't actions");
+    check(typevoice::groupListContext("1. 备份文档。\n2. 例如，先保存合同。\n3. 核对账单。\n4. 你怎么看？")
+          == "1. 备份文档。例如，先保存合同。\n2. 核对账单。\n\n你怎么看？", "Keep examples and closing outside the count");
+    check(typevoice::groupListContext("1. 备份文档。\n2. 例如，先保存合同。") ==
+          "1. 备份文档。\n2. 例如，先保存合同。", "Do not turn an inferred list into a one-item list");
+    std::string longThought = "最初我是想在空闲时间学一门乐器，试过很多办法，也听过不少朋友的意见，一直觉得每天抽一点时间坚持下去就可以了。"
+                              "但我发现最近自己越来越关注练习的时间，反而忘了弹琴本身的乐趣，有点担心是不是太在意进度了。我想听听你的建议。";
+    auto broken = typevoice::paragraphBreaks(longThought);
+    check(broken.find("。\n\n但我") != broken.npos &&
+          typevoice::paragraphBreaks(broken) == broken, "Natural paragraph at a change of perspective");
+    auto choice = typevoice::prepare_choices("该早点出发，还是说？晚点走，还说改天呢？但我又觉得大家想早点走，还说我是太着急了。");
+    check(typevoice::reflectiveAlternative(choice),
+          "Keep a reflective question after a broken spoken choice");
+    check(typevoice::prepare_choices("他说今天出发，还说我是领队。") == "他说今天出发，还说我是领队。",
+          "Keep reported speech intact");
+    check(typevoice::reflectiveAlternative("大家都这么想，还是说，只有我这样？") &&
+          !typevoice::reflectiveAlternative("我还是我。你怎么看？"), "Distinguish reflection from assertion");
+    check(typevoice::fixListHeading("1. 两件事：\n2. 检查电源。\n3. 核对尺寸。\n\n你觉得呢？", 2)
+          == "两件事：\n1. 检查电源。\n2. 核对尺寸。\n\n你觉得呢？", "Heading with shared closing question");
+    check(!typevoice::adapter_keeps_details("我倾向在本地运行。", "只能在本地运行。"), "Invented restriction");
+    check(!typevoice::adapter_keeps_details("你在做仿真。", "我在做仿真。"), "Task owner changed");
+    check(!typevoice::adapter_keeps_details("在你下载时，先看日志。", "我在下载时先看日志。"), "Time clause owner changed");
+    check(!typevoice::adapter_keeps_details("请替换 vision detector。", "请替换旧模型。"), "Lost technical term");
+    check(typevoice::adapter_keeps_details("用 data loader。", "用 DataLoader。"), "English word joining");
+    check(typevoice::adapter_keeps_details("只能本地运行。", "只能在本地运行。"), "Explicit limitation");
+    check(!typevoice::adapter_keeps_details("用了多少条数据？", "用了什么数据？"), "Lost quantity question");
+    check(typevoice::adapter_keeps_details("用了多少条数据？", "用了几条数据？"), "Quantity paraphrase");
+    check(!typevoice::adapter_keeps_details("把红色方块放上去", "把方块放上去"), "Lost color");
+    check(!typevoice::adapter_keeps_details("看看坐姿", "看看座子"), "Learned homophone substitution");
+    check(typevoice::finish_dictation("主板上有 2 个接口，测 10 次。") ==
+          "主板上有 2个接口，测 10次。", "Spaces inside Chinese counts");
+    check(typevoice::finish_dictation("保留“2 个”和`10 次`，S3 个性设置。") ==
+          "保留“2 个”和`10 次`，S3 个性设置。", "Quoted spaces and model names");
+    check(persona.adapterPrompt("").find("不回答") != std::string::npos &&
+          persona.adapterPrompt("").find("独立要点") != std::string::npos, "Adapter dictation prompt");
     check(typevoice::finish_dictation("打开GitHub查看demo_core的README。") ==
           "打开 GitHub 查看 demo_core 的 README。", "Chinese-English boundaries");
     check(typevoice::finish_dictation("文件是/app/新建目录/README.md，原话“打开GitHub”。") ==

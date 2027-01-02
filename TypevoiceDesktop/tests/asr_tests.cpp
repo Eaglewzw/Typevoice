@@ -92,6 +92,11 @@ int main() {
 
     namespace fs = std::filesystem;
     char tmp[] = "/tmp/typevoice-asr-tests-XXXXXX";
+    // Resolve optional installed fixtures before isolating HOME for persona tests.
+    std::vector<std::string> fixtures;
+    if (auto dir = std::getenv("TYPEVOICE_MODEL_DIR")) fixtures.emplace_back(dir);
+    if (auto home = std::getenv("HOME")) fixtures.emplace_back(std::string(home) + "/.local/share/typevoice/models");
+    const auto model = find_asr_model(fixtures);
     if (!mkdtemp(tmp) || setenv("HOME", tmp, 1) != 0) return 1;
     const auto preferred = fs::path(tmp) / "other";
     fs::create_directory(preferred);
@@ -104,7 +109,7 @@ int main() {
         check(find_asr_model(dirs) == path.string(), "Prefer precision across directories");
     }
     PersonaEngine persona;
-    persona.updateUserSettings(false, "MyModule,手工词,Package,package,拍给局=>package,X→Y", "", false);
+    persona.updateUserSettings(false, "MyModule,手工词,Package,package,拍给局=>package,Tupperware=>Typevoice,X→Y", "", false);
     persona.recordUtterance("OnceOnly", {});
     for (int i = 0; i < 2; ++i) {
         persona.recordUtterance("ros_driver Qwen3 The please 噪声 docker Today", {});
@@ -113,9 +118,9 @@ int main() {
     auto manual = persona.recognitionTerms(false);
     auto merged = persona.recognitionTerms();
     auto included = [&](const char* word) { return std::find(merged.begin(), merged.end(), word) != merged.end(); };
-    check(manual == std::vector<std::string>{"MyModule", "手工词", "Package"} &&
+    check(manual == std::vector<std::string>{"MyModule", "手工词", "Package", "Typevoice"} &&
           merged.size() > manual.size() && std::equal(manual.begin(), manual.end(), merged.begin()),
-          "User spellings take priority and mapping rules stay out");
+          "User spellings take priority, clean English RHS is promoted, and mapping syntax stays out");
     check(included("ros_driver") && included("Qwen3") && included("GitHub") && !included("package") &&
           !included("OnceOnly") && !included("噪声") && !included("The") && !included("BadRule") &&
           !included("Today") && included("docker"),
@@ -187,7 +192,6 @@ int main() {
     }
 
     // Source checkouts can run the tests without downloading any weights.
-    const auto model = find_asr_model({"../models"});
     if (!model.empty()) {
         const auto expected = model.ends_with("-f16.gguf") ? "F16" :
                               model.ends_with("-q8_0.gguf") ? "Q8_0" : "Q4_1";

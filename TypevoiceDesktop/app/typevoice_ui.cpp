@@ -1,4 +1,5 @@
 #include "typevoice_ui.h"
+#include "polish_comparison.h"
 #include "resource_monitor.h"
 #include "wav.h"
 #include "../common/correction_memory.h"
@@ -368,7 +369,10 @@ void MainWindow::send_history() {
         rows.push_back(
             json::array({e.date, e.timestamp, e.latency_ms, e.text, e.raw_text,
                          e.polish_status, e.id, edited ? found->second.polished : e.text, edited,
-                         edited && found->second.remember, recording_seconds(e.id), e.asr_corrected_text}));
+                         edited && found->second.remember, recording_seconds(e.id), e.asr_corrected_text,
+                         read_polish_comparison(e.id, e.asr_corrected_text),
+                         read_polish_comparison(e.id, e.asr_corrected_text, ComparisonSource::Teacher),
+                         read_polish_comparison(e.id, e.raw_text, ComparisonSource::Replay)}));
     }
     send({{"history", std::move(rows)},
           {"chars", stats.total_chars},
@@ -485,7 +489,7 @@ void MainWindow::remove_entry(const std::string& id) {
     if (id == playing_id_) stop_playback();
     auto* dialog =
         gtk_message_dialog_new(GTK_WINDOW(window_), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
-                               GTK_BUTTONS_OK_CANCEL, "删除这条历史、录音及训练目录中的对应样本？独立的纠错日志和个人记忆会保留。");
+                               GTK_BUTTONS_OK_CANCEL, "删除这条历史、录音、润色对比及训练目录中的对应样本？独立的纠错日志和个人记忆会保留。");
     bool yes = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (!yes) return;
@@ -493,6 +497,10 @@ void MainWindow::remove_entry(const std::string& id) {
     std::erase_if(updated, [&](const auto& row) { return row.id == id; });
     if (!save_history_file(updated)) return toast("删除失败。");
     history_ = std::move(updated);
+    const bool local_removed = remove_polish_comparison(id);
+    const bool teacher_removed = remove_polish_comparison(id, ComparisonSource::Teacher);
+    const bool replay_removed = remove_polish_comparison(id, ComparisonSource::Replay);
+    if (!local_removed || !teacher_removed || !replay_removed) toast("记录已删除，润色对比未能清理。");
     if (!remove_recording(id)) toast("记录已删除，关联录音未能清理，请检查本地数据目录。");
     send_history();
 }
@@ -587,11 +595,28 @@ void MainWindow::command(const std::string& command_text) {
     else if (key == "preview-start" || key == "preview-stop") {
         if (!recording(state_))
             play_sound_cue(key == "preview-start" ? SoundCue::Start : SoundCue::Stop, cfg_->sound_theme);
-    } else if (key == "copy") {
+    } else if (key == "copy" || key == "copy-comparison" || key == "copy-teacher" ||
+               key == "copy-replay" || key == "copy-raw" || key == "copy-transcript" || key == "copy-first") {
         for (const auto& e : history_)
             if (e.id == args) {
+                std::string text = e.text;
+                if (key == "copy-raw") text = e.raw_text;
+                else if (key == "copy-transcript") text = e.asr_corrected_text;
+                else if (key == "copy-first") {
+                    const auto edits = read_corrections();
+                    auto found = edits.find(e.id);
+                    if (found != edits.end() && found->second.raw == e.raw_text) text = found->second.polished;
+                } else if (key != "copy") {
+                    auto source = key == "copy-teacher" ? ComparisonSource::Teacher :
+                                  key == "copy-replay" ? ComparisonSource::Replay : ComparisonSource::Local;
+                    auto preview = read_polish_comparison(e.id, source == ComparisonSource::Replay ?
+                                                          e.raw_text : e.asr_corrected_text, source);
+                    if (preview.is_null()) return toast("对比内容已变化，请重新查看。");
+                    text = preview.at("text").get<std::string>();
+                }
+                if (text.empty()) return toast("没有可复制的文本。");
                 auto* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-                gtk_clipboard_set_text(clipboard, e.text.c_str(), -1);
+                gtk_clipboard_set_text(clipboard, text.c_str(), -1);
                 gtk_clipboard_store(clipboard);
                 toast("已复制");
                 break;

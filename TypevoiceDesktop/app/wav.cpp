@@ -184,6 +184,17 @@ public:
         return result == 0;
     }
     bool publish() {
+        // Opening history refreshes the training index. A read-only comparison
+        // must not replace an already identical user file.
+        struct stat old{}, staged{};
+        if (lstat(path_.c_str(), &old) == 0 && S_ISREG(old.st_mode) &&
+            lstat(temp_.c_str(), &staged) == 0 && old.st_size == staged.st_size &&
+            old.st_uid == geteuid() && (old.st_mode & 0777) == 0600) {
+            std::ifstream before(path_, std::ios::binary), after(temp_, std::ios::binary);
+            using Iter = std::istreambuf_iterator<char>;
+            if (before && after && std::equal(Iter(before), Iter{}, Iter(after), Iter{}))
+                return true; // destructor removes the unused staging file
+        }
         if (rename(temp_.c_str(), path_.c_str()) != 0) return false;
         temp_.clear();
         return true;

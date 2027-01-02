@@ -38,6 +38,7 @@ public:
     // Build personalized polishing system prompt for the current raw ASR utterance + active app
     std::string buildSystemPrompt(const std::string& raw_text, const std::string& active_app = "",
                                   PolishLayout layout = PolishLayout::Adaptive, bool review = false) const;
+    std::string adapterPrompt(const std::string& active_app) const;
 
     // Format spoken numbers and apply explicit dictionary replacements last.
     std::string applyUserReplacements(const std::string& text, bool polish = true) const;

@@ -76,8 +76,17 @@ inline View after_calls(View text, View name) {
 
 inline bool request_lost(View raw, View edited) {
     if (raw.starts_with("帮我") && !raw.starts_with("帮我们") &&
-        !prefix(edited, {"帮你","我帮你","你帮他","我来帮","他在问","他是","他说"}).empty()) return true;
+        !prefix(edited, {"帮你","帮他","我帮你","你帮他","我来帮","他在问","他是","他说"}).empty()) return true;
+    if (has(raw, {"帮我"}) && !has(raw, {"帮你","帮他","帮我们"}) &&
+        has(edited, {"帮你","帮他"}) && !has(edited, {"帮我"})) return true;
     if (raw.starts_with("我帮你") && !prefix(edited, {"你帮我","帮我"}).empty()) return true;
+    // Catch recipient / actor reversal such as "给我，方便我分析" -> "发给你，方便你分析".
+    if (has(raw, {"给我","发我","传我","方便我"}) && !has(raw, {"给你","发给你","传给你","方便你"}) &&
+        has(edited, {"给你","发给你","传给你","方便你"}) &&
+        !has(edited, {"给我","发我","传我","方便我","我来","我分析","我查看","我确认"})) return true;
+    if (has(raw, {"给你","发给你","传给你","方便你"}) && !has(raw, {"给我","发我","传我","方便我"}) &&
+        has(edited, {"给我","发我","传我","方便我"}) &&
+        !has(edited, {"给你","发给你","传给你","方便你"})) return true;
     // Group common paraphrases. A question alone can lose the requested action.
     // A group decision must not be turned into a promise by one speaker.
     for (View who : {"咱们", "咱俩", "咱几个", "我们", "你们", "他们", "她们", "大家"}) {
@@ -88,6 +97,10 @@ inline bool request_lost(View raw, View edited) {
     }
     if (has(raw, {"先别", "先不要", "暂时不", "暂时先不", "暂不", "暂时先别"}) &&
         !has(edited, {"先", "暂", "稍后", "等到", "以后再", "之后再"})) return true;
+    // A notice of future removal must not become an immediate deletion request.
+    const bool future_removal = has(raw, {"后续要删除","后续会删除","后续将删除","以后再删除","后续将废除"});
+    if (future_removal && !has(edited, {"后续","以后","将来","将删除","将废除","将移除","计划删除"}))
+        return true;
     // The homophones 再 (next) and 在 (in progress / at) change a timed request.
     if (has(raw, {"后再"}) && !has(raw, {"后在"}) && has(edited, {"后在"}) &&
         !has(edited, {"后再"})) return true;
@@ -108,6 +121,8 @@ inline bool request_lost(View raw, View edited) {
     };
     for (auto group : groups) {
         if (!has(raw, group) || has(edited, group)) continue;
+        if (*group.begin() == "删除" && future_removal && has(edited, {"后续将废除","后续会废除"}) &&
+            raw.find("删除") == raw.rfind("删除") && !has(raw, {"删掉","移除","清理","去掉","清除","剔除"})) continue;
         if (*group.begin() == "解释" &&
             has(raw, {"我说一下","我先说","我跟你说","我想说","我讲一下","我先讲","我来说","怎么说"})) continue;
         // 发一下报价单 -> 发报价单 keeps the action. Require its object too,
@@ -460,6 +475,7 @@ inline Facts facts(View s, bool structured = false) {
                                         "这一个","那一个","这一套","那一套","这一点","那一点","这一类","那一类","这一处","那一处",
                                         "同一个","同一套","同一种","同一份","同一处","同一点",
                                         "禁止","无需","不错","不过","不但","不仅","不管","不论","不好意思","差不多","特别","区别","分别","个别","识别","级别","类别","告别",
+                                        "会不会","是不是","能不能","有没有","对不对","行不行","好不好","要不要","可不可以",
                                         "如果","主要是","需要是","若干","要是","假如","只要","只有","即便","即使","哪怕","除非","否则","暂缓","推迟","延期","暂停","稍后","取消",
                                         "今天","昨天","明天","后天","前天","上午","早上","下午","晚上","今晚","明早","明晚","中午",
                                         "周全","周围","周期","周边","下周","本周","这周","上周","星期","礼拜","下月","本月","下个月","小时","分钟","公斤","千克"});
@@ -627,10 +643,26 @@ inline std::string without_articles(View s, View other) {
         if (s.starts_with("一个") && !out.ends_with("第")) {
             auto tail = s.substr(View("一个").size());
             const bool measured = !prefix(tail, {"小时","月","星期","礼拜","天","年","分钟","秒","元","块"}).empty();
-            // "有一个问题" → "有个问题", "不满意的一个部分" → "不满意的部分".
+            // Stuttered "有一个，有一个台阶的" -> drop the first broken "一个".
+            if (!measured && !prefix(tail, {"，",","}).empty()) {
+                auto after_p = skip_fillers(tail);
+                if (after_p.starts_with("一个") || after_p.starts_with("有一个") || after_p.starts_with("是一个")) {
+                    s = tail;
+                    continue;
+                }
+            }
+            // "有一个问题" → "有个问题", "不满意的一个部分" → "不满意的部分",
+            // "一个较大的偏移" / "一个远距离目标的检测" → indefinite "a [modifier] X".
             if (!measured && out.ends_with("的")) {
                 s = tail;
                 continue;
+            }
+            if (!measured) {
+                auto de = tail.find("的");
+                if (de != View::npos && de > 0 && de <= 24 && !has(tail.substr(0, de), {"，","。","；","？","！",","})) {
+                    s = tail;
+                    continue;
+                }
             }
             if ((out.ends_with("有") && tail.starts_with("问题") && has(other, {"有个问题"})) ||
                 (out.ends_with("的") && has(out, {"像","跟","和"}) && tail.find("一样") <= 18 &&
@@ -736,6 +768,12 @@ inline bool semantic_risk(const std::string& raw, const std::string& polished, b
     };
     auto source = lower(raw), target = lower(polished);
     apply_correction(source);
+    // A formatted summary is still a message from the speaker. Reject
+    // editorial annotations and task reports inserted by the base model.
+    if (!has(source, {"原文中","原文里","润色说明","修改说明"}) &&
+        has(target, {"（注：原文","(注：原文","\n润色说明：","\n修改说明："})) return true;
+    if (!has(source, {"用户"}) && has(source, {"我想","我希望","我是想","我要"}) &&
+        has(target, {"用户希望","用户计划","用户要求","用户想要"})) return true;
     for (View ending : {"跟……","和……","以及……","还有就是……"})
         if (source.ends_with(ending) && !target.ends_with(ending)) return true;
     for (auto word : acronyms(raw)) {
@@ -753,6 +791,13 @@ inline bool semantic_risk(const std::string& raw, const std::string& polished, b
         has(target, {"我来","我先","我会","我将"})) return true;
     if (changed_speaker(source, target)) return true;
     if (source.starts_with("我想知道") && target.starts_with("我知道")) return true;
+    // Catch polarity reversal: "不是全量，而是截取" -> "是全量，而不是截取".
+    if (auto not_pos = source.find("不是"); not_pos != View::npos) {
+        auto but_pos = source.find("而是", not_pos);
+        if (but_pos != View::npos && !has(source, {"而不是"}) &&
+            has(target, {"而不是"}) && target.find("不是") == target.find("而不是") + View("而").size())
+            return true;
+    }
     if (source.ends_with("吗？") && !has(target, {"？","?"})) return true;
     if (structured && !has(source, {"？","?"}) && has(target, {"？","?"})) return true;
     {

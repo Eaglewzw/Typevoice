@@ -101,6 +101,26 @@ kbd{font:600 12px/1.3 "Segoe UI",sans-serif;color:#444c57;background:white;borde
 .entry .edit{color:var(--blue);font-size:13px;gap:5px;white-space:nowrap}
 .entry .edit:disabled{color:var(--muted)}
 .entry .edit[data-confirmed]{color:#11765b}
+.entry .compareLink{color:#265fc7;font-weight:500}
+.compareGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:9px;color:var(--ink);font-size:14px}
+.compareGrid>div{padding:11px 13px;border-radius:10px;background:var(--panel)}
+.compareGrid .result{background:#edf4ff}
+.compareGrid .wide{grid-column:1/-1}
+.compareGrid .teacher{background:#f3efff}
+.compareGrid .teacher .row,.compareGrid .teacher .copyResult{color:#6844aa}
+.compareGrid .manual{grid-column:1/-1;background:#edf8f3}
+.compareGrid .row{min-height:22px;gap:4px;font-size:12px;color:#636d7d;font-weight:550;margin-bottom:5px}
+.compareGrid .result .row,.entry .copyResult{color:#215ad0}
+.compareGrid .manual .row{color:#11765b}
+.compareGrid .copyResult{padding:3px 4px;margin-left:auto}
+.compareGrid .row{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:5px}
+.compareGrid .stateTag{font-size:11px;padding:1px 6px;border-radius:6px;background:#ffffffb8;font-weight:400}
+.compareGrid .stateTag.guarded{background:#fff1d6;color:#875400}
+.compareGrid .confirmed{background:#f1f8f7}
+.compareGrid .local{background:#f1f4fc}
+.compareGrid .confirmed .row{color:#167161}
+.compareGrid .copyResult svg{width:14px;height:14px}
+@media(max-width:860px){.compareGrid{grid-template-columns:minmax(0,1fr)}}
 #correction{width:min(650px,96vw);max-height:calc(100vh - 28px);padding:0;border:0;border-radius:16px;color:var(--ink);box-shadow:0 16px 64px #14213d30}
 #correction[open]{display:flex;flex-direction:column}
 #correction::backdrop{background:#141c2e55}
@@ -424,16 +444,56 @@ function clip(id,seconds){
  syncClip(button);
  return button;
 }
+const polishLabels={applied:"已润色",partial:"部分润色",failed:"润色失败",skipped:"未润色",
+ memory:"个人纠错记忆",protected:"原意保护",reviewed:"已复核"};
+function comparisonGrid(entry){
+ const [,,,text,raw,polish,id,first,corrected,,,transcript,preview,teacher,replay]=entry;
+ const grid=node("div","","compareGrid");
+ function panel(label,value,command,cls="",status=""){
+   if(!value)return;
+   const part=node("div","",cls),head=node("div","","row");
+   head.append(node("span",label));
+   if(status)head.append(node("span",status,"stateTag"+(status==="原意保护"?" guarded":"")));
+   if(id){
+     const copy=node("button","","copyResult");
+     copy.title="复制"+label;copy.setAttribute("aria-label",copy.title);
+     copy.append(icon("copy"));copy.onclick=()=>send(command+":"+id);head.append(copy);
+   }
+   part.append(head,node("p",value));grid.append(part);
+ }
+ function pair(render){
+   const start=grid.childElementCount;
+   render();
+   if(grid.childElementCount===start+1)grid.lastElementChild.classList.add("wide");
+ }
+ pair(()=>{
+   panel("识别原文",raw,"copy-raw");
+   panel("人工识别纠错稿",transcript,"copy-transcript","confirmed");
+ });
+ pair(()=>{
+   panel(["applied","reviewed","partial"].includes(polish)?"首次润色":"首次输出",
+         first,"copy-first","",polishLabels[polish]);
+   if(replay)panel("新版润色 · 基于原文",replay.text,"copy-replay","result",polishLabels[replay.status]);
+ });
+ pair(()=>{
+   if(preview)panel("本地润色 · 基于逐字稿",preview.text,"copy-comparison","local",polishLabels[preview.status]);
+   if(teacher)panel("教师润色 · 基于逐字稿",teacher.text,"copy-teacher","teacher","ChatGPT");
+ });
+ if(corrected)panel("人工润色定稿",text,"copy","manual");
+ return grid;
+}
 function renderHistory(recent) {
  const box=recent?$("recent"):$("list");
  box.replaceChildren();
  const query=recent?"":$("query").value.toLowerCase().trim();
  historyRows.forEach((entry,i)=>{
-   const [date,time,ms,text,raw,polish,id,first,corrected,remember,seconds,transcript]=entry;
-   if((recent && i>=3) || (query && ![text,raw,first,transcript].some(s=>s?.toLowerCase().includes(query))))return;
+   const [date,time,ms,text,raw,polish,id,first,corrected,remember,seconds,transcript,preview,teacher,replay]=entry;
+   if(recent && i>=3)return;
+   const mainMatches=text.toLowerCase().includes(query);
+   if(!mainMatches && ![raw,first,transcript,preview?.text,teacher?.text,replay?.text]
+         .some(value=>value?.toLowerCase().includes(query)))return;
    const row=node("div","","entry"),body=node("div"),btn=node("button");
-   const label={applied:"已润色",partial:"部分润色",failed:"润色失败，保留原文",skipped:"未润色",
-     memory:"个人纠错记忆",protected:"保留原意 · 原文",reviewed:"已复核"}[polish];
+   const label=polishLabels[polish];
    const revised=corrected && text!==first;
    const meta=node("div","","meta"),tools=node("div","","tools");
    const stamp=node("time",date+" "+time+" · "+ms+" ms");
@@ -445,15 +505,16 @@ function renderHistory(recent) {
    if(seconds)meta.append(clip(id,seconds));
    meta.append(tools);
    body.append(meta,node("p",text));
-   if(raw && (raw!==text || transcript)){
-     const comparison=node("details");
-     comparison.append(node("summary",transcript?"查看识别原文和逐字稿":"查看识别原文"));
-     if(transcript)comparison.append(node("b","原始识别"));
-     comparison.append(node("p",raw));
-     if(transcript)comparison.append(node("b","已确认逐字稿"),node("p",transcript));
-     body.append(comparison);
+   if(raw || transcript || preview || teacher || replay || corrected){
+     const details=node("details");
+     details.append(node("summary","查看润色对比","compareLink"));
+     details.ontoggle=()=>{
+       if(details.open && details.children.length===1)details.append(comparisonGrid(entry));
+     };
+     if(query && !mainMatches)details.open=true;
+     body.append(details);
    }
-   btn.title="复制文字";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+id);
+   btn.title="复制历史正文";btn.append(icon("copy"));btn.onclick=()=>send("copy:"+id);
    row.append(body);
    if(id){
      for(const kind of ["asr","polish"]){
@@ -475,7 +536,8 @@ function renderHistory(recent) {
    }
    box.append(row);
  });
- if(!box.children.length)empty(box,query?"未找到匹配的文字":"听写后，识别结果会显示在这里。",!query);
+ const filtered=!!query;
+ if(!box.children.length)empty(box,filtered?"未找到匹配的记录":"听写后，识别结果会显示在这里。",!filtered);
 }
 $("query").oninput=()=>renderHistory(false);
 

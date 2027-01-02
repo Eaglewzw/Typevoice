@@ -183,6 +183,55 @@ void append_number(std::string& out, View& s, bool polish) {
     else out += raw;
 }
 
+bool ascii_alnum_or_under(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+bool upper_letter(char c) { return c >= 'A' && c <= 'Z'; }
+
+// Collapse spoken "C 加加" / "C加加" to "C++" and spaced uppercase acronyms
+// such as "F P G A", "N P U", "T X T", "R A" emitted by ASR.
+bool copy_spoken_english_symbol(std::string& out, View& text) {
+    const bool prev_word = !out.empty() && ascii_alnum_or_under(out.back());
+    if (prev_word) return false;
+    // "C 加加" / "C加加" -> "C++"
+    if (text.size() >= 7 && (text.front() == 'C' || text.front() == 'c')) {
+        View tail = text.substr(1);
+        if (tail.starts_with(' ')) tail.remove_prefix(1);
+        if (tail.starts_with("加加")) {
+            out += "C++";
+            text = tail.substr(View("加加").size());
+            return true;
+        }
+    }
+    // Spaced uppercase letter acronyms: 3-5 letters (F P G A -> FPGA) or
+    // whitelisted 2-letter tech acronyms (R A -> RA, M D -> MD, U I -> UI).
+    if (upper_letter(text.front()) && text.size() >= 3 && text[1] == ' ' && upper_letter(text[2])) {
+        std::string letters;
+        letters.push_back(text[0]);
+        size_t pos = 1;
+        while (pos + 1 < text.size() && text[pos] == ' ' && upper_letter(text[pos + 1])) {
+            if (pos + 2 < text.size() && ascii_alnum_or_under(text[pos + 2])) break;
+            letters.push_back(text[pos + 1]);
+            pos += 2;
+            if (letters.size() >= 6) break;
+        }
+        const bool next_word = pos < text.size() && ascii_alnum_or_under(text[pos]);
+        if (!next_word && letters.size() >= 2 && letters.size() <= 5) {
+            bool accept = letters.size() >= 3;
+            if (letters.size() == 2) {
+                accept = View(" RA MD UI AI OS IO CV RL ").find(" " + letters + " ") != View::npos;
+            }
+            if (accept) {
+                out += letters;
+                text.remove_prefix(pos);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::string normalize_dictation(std::string_view text, bool polish) {
@@ -201,6 +250,7 @@ std::string normalize_dictation(std::string_view text, bool polish) {
                 continue;
             }
         }
+        if (polish && copy_spoken_english_symbol(out, text)) continue;
         if (numeral(ch)) {
             append_number(out, text, polish);
             continue;
@@ -216,6 +266,67 @@ std::string normalize_dictation(std::string_view text, bool polish) {
         text.remove_prefix(ch.size());
     }
     return out;
+}
+
+std::string prepare_choices(View text) {
+    using semantic_detail::has;
+    std::string out(text);
+    // A pause between alternatives can produce "还是说？…，还说…呢？".
+    // Require the paired cues. "还说" in reported speech is not an alternative.
+    auto pause = text.find("还是说？");
+    if (pause == View::npos || has(text, {"他说","她说","你说我","还说过","“","「","转述"})) return out;
+    auto alternative = text.find("，还说", pause);
+    if (alternative == View::npos || has(text.substr(pause, alternative - pause), {"。","！"})) return out;
+    auto end = text.find("呢？", alternative);
+    if (end == View::npos || has(text.substr(alternative, end - alternative), {"。","！","？"})) return out;
+    auto doubt = text.find("，还说我是", end);
+    if (doubt != View::npos && has(text.substr(end, doubt - end), {"我又觉得","我又感觉","我又在想","我不确定"})) {
+        auto stop = text.find("。", doubt);
+        auto begin = doubt + View("，还说我是").size();
+        if (stop != View::npos && stop > begin && !has(text.substr(begin, stop - begin), {"？","！","，"})) {
+            out.replace(stop, View("。").size(), "？");
+            out.replace(doubt, View("，还说我是").size(), "，还是说，是我自己");
+            return out;
+        }
+    }
+    out.replace(alternative, View("，还说").size(), "，还是说");
+    out.replace(pause, View("还是说？").size(), "还是说");
+    return out;
+}
+
+bool adapter_keeps_details(View source, View draft) {
+    // Do not turn an option into an exclusive requirement, or take over a
+    // task that the speaker attributed to the listener.
+    if (!semantic_detail::has(source, {"只能","唯一","必须","只允许","仅能","务必"}) &&
+        semantic_detail::has(draft, {"只能","唯一","必须","只允许","仅能","务必"})) return false;
+    if ((source.starts_with("你在") || source.starts_with("在你")) &&
+        starts(draft, {"我在","在我","我需要","我会"})) return false;
+    if (typevoice::delegated_request(source) && !semantic_detail::has(source, {"我需要","我在负责"}) &&
+        semantic_detail::has(draft, {"我需要根据","我需要用","我在负责","我来负责"})) return false;
+    // A quantity question must not turn into a question about category.
+    if (source.find("多少") != View::npos &&
+        !semantic_detail::has(draft, {"多少","几次","几个","几条","多大","多长","多高"})) return false;
+    // Check after the context-sensitive homophone fixes. Rephrasing these
+    // words can erase a distinction, e.g. posture vs a connector socket.
+    for (View term : {"坐姿","座子","卧室","卧式","立式","黑色","白色","红色","绿色","蓝色","黄色","紫色","灰色"})
+        if (source.find(term) != View::npos && draft.find(term) == View::npos) return false;
+    // Preserve spelled-out technical words even when they are not acronyms
+    // or code identifiers. Allow standard capitalization and word joining.
+    auto lower = [](View text) {
+        std::string out(text);
+        for (auto& c : out) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return out;
+    };
+    const auto target = lower(draft);
+    while (!source.empty()) {
+        auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+        if (!alpha(source.front())) { source.remove_prefix(1); continue; }
+        size_t n = 1;
+        while (n < source.size() && alpha(source[n])) ++n;
+        if (n >= 4 && target.find(lower(source.substr(0, n))) == std::string::npos) return false;
+        source.remove_prefix(n);
+    }
+    return true;
 }
 
 std::string finish_dictation(View text) {
@@ -258,6 +369,13 @@ std::string finish_dictation(View text) {
             return v.size() >= 2 && alpha(v.front()) &&
                    v.find_first_of("/:@") == View::npos && (alpha(v.back()) || digit(v.back()) || v.back() == '+');
         };
+        // A model may space Chinese counters like English words ("2 个").
+        // Keep the boundary after model names, versions and quoted text.
+        if (ch == " " && !prev.empty() && prev.find_first_not_of("0123456789") == View::npos &&
+            classifier(text.substr(1))) {
+            text.remove_prefix(1);
+            continue;
+        }
         if ((han(prev) && word(ch)) || (word(prev) && han(ch))) out += ' ';
         if (ch == "\n") while (out.ends_with("  ")) out.resize(out.size() - 2);
         out += ch;
@@ -266,4 +384,5 @@ std::string finish_dictation(View text) {
     }
     return out;
 }
+
 } // namespace typevoice

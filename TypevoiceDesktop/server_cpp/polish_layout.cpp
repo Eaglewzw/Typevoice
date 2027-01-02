@@ -69,12 +69,12 @@ View trim(View s) {
 
 // "第一个指标是…，第二个指标是…" introduces two statements. Comparing
 // "第一个指标和第二个指标" alone doesn't provide two separate items.
-View parallelSubject(View text) {
+bool parallelSubject(View text) {
     constexpr View first = "第一个", second = "第二个";
     auto a = text.find(first), b = text.find(second);
-    if (a >= b || b == View::npos) return {};
+    if (a >= b || b == View::npos) return false;
     auto left = text.substr(a + first.size(), b - a - first.size());
-    if (!has(left, {"，","。","；",",",";","\n"})) return {};
+    if (!has(left, {"，","。","；",",",";","\n"})) return false;
     auto subject = [](View phrase) -> View {
         auto rest = trim(phrase);
         auto start = rest;
@@ -89,7 +89,10 @@ View parallelSubject(View text) {
         return {};
     };
     auto noun = subject(left);
-    return !noun.empty() && noun == subject(text.substr(b + second.size())) ? noun : View{};
+    auto other = subject(text.substr(b + second.size()));
+    // A pair of complete definitions can use different nouns. Preserve both
+    // ordinals and their original subjects in the verbatim fallback.
+    return !noun.empty() && !other.empty();
 }
 
 // Count full questions with their own information requests. "对吗？" and
@@ -112,12 +115,29 @@ std::vector<View> questions(View text) {
         rest.remove_prefix(end + View("？").size());
     }
     if (pieces.size() < 2 || (pieces.size() == 2 &&
-            !has(text, {"两个问题","2个问题","几个问题","另外","还有一个"}))) return {};
+            !has(text, {"两个问题","2个问题","几个问题","还有一个问题"}) &&
+            !has(pieces.back(), {"另外我想","另外想问","另外，","另外一个问题"}))) return {};
     if (!trim(rest).empty()) {
         if (!has(trim(rest).substr(0, 12), {"因为","毕竟","主要是","我觉得","我是担心"})) return {};
         pieces.back() = text.substr(pieces.back().data() - text.data());
     }
     return pieces;
+}
+
+// A declared pair followed by a real boundary is stronger than a classifier
+// vote. "有两个问题，等开会再说" alone must not trigger a list.
+struct PairBoundary { size_t first = 0, next = 0, second = 0; };
+PairBoundary declaredPair(View text) {
+    auto start = std::min({text.find("，"), text.find("："), text.find("。")});
+    if (start == View::npos || !has(text.substr(0, start), {"两个地方","2个地方","两处要改","两处需要",
+            "两个问题","2个问题","两件事","2件事","两项要求","2项要求","两个需求","2个需求"})) return {};
+    auto next = text.find("另外", start);
+    if (next == View::npos || !has(text.substr(next - 3, 3), {"，","。","；"}) ||
+        contentLength(text.substr(start, next - start)) < 6) return {};
+    auto second = next + View("另外").size();
+    second += prefix(text.substr(second), {"的话，","，"}).size();
+    if (contentLength(text.substr(second)) < 6 || has(text.substr(second), {"另外","第三","第3"})) return {};
+    return {start, next, second};
 }
 
 bool orphan(View line, bool allowFragments) {
@@ -204,6 +224,50 @@ bool technicalRequest(View text) {
            (has(text, {"纠错","校对"}) && has(text, {"历史记录","校对页","整段"}));
 }
 
+// "还是我想多了" can be a second, reflective question even after
+// the first question has already been answered by the speaker.
+bool reflectiveAlternative(View text) {
+    auto pos = text.rfind("还是");
+    if (pos == View::npos) return false;
+    auto tail = text.substr(pos);
+    tail.remove_prefix(prefix(tail, {"还是说","还是"}).size());
+    tail.remove_prefix(prefix(tail, {"，",","," "}).size());
+    if (prefix(tail, {"我","是我","只有我","只是我","仅仅是我","就我"}).empty()) return false;
+    auto end = std::min(tail.find("？"), tail.find('?'));
+    return end != View::npos && !has(tail.substr(0, end), {"。","！","；"});
+}
+
+// Evidence to prefer a list *after* the semantic vote. A bare "然后" or a
+// repeated request is too weak to overrule a natural paragraph from the editor.
+bool parallelIntent(View text) {
+    if (has(text, {"几处问题","几个地方","两个地方","两处","两个问题","几个问题","两项","几项","几个步骤","几个原因",
+                   "除此之外","同时要","其次","最后要","最后再"}))
+        return true;
+    for (View mid : {"，另外我","。另外我","；另外我","，另外，我","。另外，我","；另外，我"})
+        if (has(text, {mid})) return true;
+    auto first = text.find("先");
+    if (first != View::npos && text.find("最后", first) != View::npos &&
+        has(text.substr(first), {"接着","然后","再"})) return true;
+    // Two separate requests separated by a pause, not a list of nouns or a
+    // single request paired with a scope guard ("现阶段先别改代码") / confirmation ("先复述").
+    unsigned requests = 0;
+    auto start = text;
+    while (!text.empty()) {
+        auto ch = first_char(text);
+        text.remove_prefix(ch.size());
+        if (!text.empty() && !has("，。；！？,;.!?", {ch})) continue;
+        auto clause = start.substr(0, start.size() - text.size());
+        const bool meta_or_guard = has(clause, {"复述","不要求","先别改","不用改","不需要改","不要改","先不用","讨论方案","理解"});
+        if (!meta_or_guard && contentLength(clause) >= 4 && has(clause, {"你要","你先","你帮","你自己要","你可以","我希望",
+                "我要求","我需要","请把","请你","帮我","需要你","要求你","要把","应该写","还请","并且要",
+                "还需要","还要","还得","你不用","你应该","不需要","也不要","你不要","记得","要寄","务必"})) {
+            if (++requests >= 2) return true;
+        }
+        start = text;
+    }
+    return false;
+}
+
 PolishLayout polishLayout(View text) {
     using enum PolishLayout;
     if (has(text, {"不要分点","不用分点","不要分条","不用分条","不需要分条","别分条","不分条","不要列表",
@@ -214,8 +278,15 @@ PolishLayout polishLayout(View text) {
     const auto units = contentLength(text);
     if (units >= 46 && requirementExample(text) != RequirementExample::None) return Requirements;
     if (numberedSpeech(text) && units >= 12) return list;
-    if (units >= 28 && !parallelSubject(text).empty()) return list;
+    if (units >= 28 && parallelSubject(text)) return list;
+    if (has(text, {"分条","分点","分成描述","分段","编号"}) &&
+        (has(text, {"什么时候","适合","适用","要看情况","合适","是否需要"}) ||
+         (has(text, {"长","很多"}) && has(text, {"短"})))) return Paragraph;
     if (units >= 46 && questionCount(text)) return Numbered;
+    if (declaredPair(text).next) return list;
+    if (has(text, {"参考","对照"}) && has(text, {"之前","原来","上次"}) &&
+        has(text, {"不满意","不够","不太","不怎么","不如"}) &&
+        !has(text, {"另外","还需要","同时","还有","其次"})) return Paragraph;
 
     const bool multiple = has(text, {"几个问题","个问题要","个问题，","个地方","件事要","件事，","几件事","几项","个需求",
                                      "个要求","个原因","几个步骤","几件事情","以下几点","几处","个分支","分别要",
@@ -224,26 +295,19 @@ PolishLayout polishLayout(View text) {
                                      "一个是","几个方面","几方面","两个方面","三个方面","两点","三点"});
     // Short speech stays as a natural paragraph without unnecessary bulleting.
     if (units < 28 || (units < 46 && !multiple)) return Paragraph;
-    // Discussing when to use bullet points is meta-commentary, not a list task.
-    if (has(text, {"分条","分点","分成描述","分段","编号"}) &&
-        has(text, {"长","很多"}) && has(text, {"短"})) return Paragraph;
     if (units < 64 && has(text, {"确认一件事","确定一件事","确认一下","理解得对","理解对","我的理解是","我理解的是"}) &&
         (!multiple || has(text, {"对吗","对吧","理解得对","对不对","没错吧"}))) return Paragraph;
     if (units < 64 && !multiple && has(text, {"对吗","对吧","是吗","是不是这样","对不对","没错吧","理解吗","行不行"}))
         return Paragraph;
-    // Long multi-sentence speech (>= 68 content units with multiple clauses) defaults
-    // to summary + structured points so scattered thoughts are distilled cleanly.
-    if (units >= 68) {
-        unsigned clauses = 0;
-        View scan = text;
-        while (!scan.empty()) {
-            auto ch = first_char(scan);
-            if (has("，。；？！,.;?!", {ch})) ++clauses;
-            scan.remove_prefix(ch.size());
-        }
-        if (clauses >= 3) return list;
-    }
-    // Medium/ambiguous dictation gets a semantic layout decision.
+    // A single line of reasoning or exploratory discussion stays in natural paragraphs,
+    // even when long or containing technical vocabulary.
+    if (reflectiveAlternative(text) ||
+        (!parallelIntent(text) && has(text, {"我一直认为","我一直觉得","我又觉得","我在想",
+            "我又感觉","我怎么理解","我要怎么理解","我先确认一件事","我先确定一件事",
+            "我的理解是","我想问一个问题","是不是我","还是说",
+            "我不知道","我不能确定","我不确定","讨论方案","跟你讨论","你怎么看","视角来看","是否认可"})))
+        return Paragraph;
+    // Long and medium speech without unambiguous ordinals both get a vote.
     return Adaptive;
 }
 
@@ -337,11 +401,73 @@ std::string fixListHeading(View draft, unsigned expectedItems) {
         auto end = tail.find('\n');
         auto line = trim(tail.substr(0, end));
         auto mark = std::to_string(items + 2) + ". ";
-        if (!line.starts_with(mark)) return std::string(draft);
+        if (!line.starts_with(mark)) {
+            // A closing paragraph after the list belongs outside the numbering.
+            if (items >= 2 && line.empty() && !layoutMatches(tail, PolishLayout::Paragraph))
+                return std::string(draft);
+            if (items < 2 || !line.empty()) return std::string(draft);
+            result += "\n" + std::string(tail);
+            break;
+        }
         result += "\n" + std::to_string(++items) + ". " + std::string(line.substr(mark.size()));
         tail = end == tail.npos ? View{} : tail.substr(end + 1);
     }
     return items >= 2 && (!expectedItems || items == expectedItems) ? result : std::string(draft);
+}
+
+// Only reflow an inferred list. Leave dictated numbers, headings and explicit
+// counts alone. Never delete the example or the closing question itself.
+std::string groupListContext(View draft) {
+    std::string out;
+    unsigned seen = 0, kept = 0;
+    bool closing = false;
+    auto rest = draft;
+    while (!rest.empty()) {
+        auto nl = rest.find('\n');
+        auto line = trim(rest.substr(0, nl));
+        rest = nl == View::npos ? View{} : rest.substr(nl + 1);
+        auto marker = std::to_string(seen + 1) + ". ";
+        if (!line.starts_with(marker)) {
+            if (!out.empty()) out += '\n';
+            out += line;
+            continue;
+        }
+        ++seen;
+        auto body = trim(line.substr(marker.size()));
+        if (kept >= 2 && !prefix(body, {"你怎么看？","你怎么看这个问题？","你怎么看待这个问题？",
+                                         "你觉得呢？","你有什么看法？"}).empty() &&
+            (rest.empty() || has(rest, {". 我想","出发点","我的想法"}))) {
+            closing = true;
+            out += "\n\n";
+        }
+        if (closing || (kept && !prefix(body, {"例如","比如说","这意味着","也就是说","这些都要考虑",
+                                                "这样一来","举个例子"}).empty())) {
+            out += body;
+            continue;
+        }
+        if (!out.empty()) out += '\n';
+        out += std::to_string(++kept) + ". " + std::string(body);
+    }
+    return kept >= 2 && seen > kept ? out : std::string(draft);
+}
+
+// Preserve existing paragraphs. In a wall of prose, split only at a complete
+// sentence followed by a change of viewpoint or a return to the main question.
+std::string paragraphBreaks(View text) {
+    if (has(text, {"\n","“","「","`"}) || contentLength(text) < 100) return std::string(text);
+    std::string out;
+    auto part = text;
+    while (!text.empty()) {
+        auto ch = first_char(text);
+        text.remove_prefix(ch.size());
+        if (!has("。！？", {ch}) || prefix(text, {"我一直","但我","但是我","不过我","不过，","最近我",
+                "现在我","所以我想","我想问","我的问题","我在想","换个角度","回到","另外，","另外我"}).empty()) continue;
+        auto before = part.substr(0, part.size() - text.size());
+        if (contentLength(before) < 35 || contentLength(text) < 20) continue;
+        out += std::string(before) + "\n\n";
+        part = text;
+    }
+    return out + std::string(part);
 }
 
 std::string spokenList(View text, unsigned expectedItems, unsigned* found) {
@@ -381,7 +507,7 @@ std::string spokenList(View text, unsigned expectedItems, unsigned* found) {
                 if (tail.starts_with("个")) tail.remove_prefix(View("个").size());
                 auto punctuation = prefix(tail, {"，","、",",","：",":","步","点","就是","是"});
                 if (punctuation.empty()) {
-                    if (subject.empty() || !trim(tail).starts_with(subject)) break;
+                    if (!subject || cues.size() >= 2) break;
                     // Preserve the spoken ordinal when it qualifies the noun.
                     tail = text.substr(pos);
                 }
@@ -397,6 +523,10 @@ std::string spokenList(View text, unsigned expectedItems, unsigned* found) {
     if (cues.size() < 2) collect(reasons, false);
     if (cues.size() < 2) collect(written, false);
     if (cues.size() < 2) collect(indices, false);
+    if (cues.size() < 2) {
+        if (auto pair = declaredPair(text); pair.next)
+            cues = {{pair.first, pair.first + View("，").size()}, {pair.next, pair.second}};
+    }
     if (cues.size() < 2 && expectedItems == 3) collect(steps, false);
     if (cues.size() < 2 || (expectedItems && cues.size() != expectedItems)) return {};
 

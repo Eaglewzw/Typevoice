@@ -725,9 +725,7 @@ std::string append_correction_dataset(const std::string& raw_text,
     if (const char* custom = std::getenv("TYPEVOICE_CORRECTIONS_DIR"); custom && *custom) {
         dir = custom;
     } else if (home) {
-        auto project = std::string(home) + "/Python/Qwen3-ASR/TypevoiceDesktop";
-        dir = access(project.c_str(), W_OK) == 0 ? project + "/data/corrections"
-              : std::string(home) + "/.local/share/typevoice/corrections";
+        dir = std::string(home) + "/.local/share/typevoice/corrections";
     } else return "";
 
     std::string path = dir + "/corrections.jsonl";

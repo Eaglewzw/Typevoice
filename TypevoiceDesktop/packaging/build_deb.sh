@@ -52,7 +52,7 @@ cat > "${STAGE}/usr/bin/typevoice-setup" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p "${HOME}/.local/share/typevoice/models"
+mkdir -p -m 0700 "${HOME}/.local/share/typevoice/models"
 echo "[Typevoice] 启用纯 C++ 语音识别、Qwen3-4B 口语整理与桌面听写服务..."
 systemctl --user daemon-reload
 systemctl --user disable qwen3-asr-server typevoice-polisher >/dev/null 2>&1 || true

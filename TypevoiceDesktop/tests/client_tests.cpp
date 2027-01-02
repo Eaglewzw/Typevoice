@@ -1,4 +1,5 @@
 #include "typevoice_core.h"
+#include "polish_comparison.h"
 #include "wav.h"
 #include "../common/correction_memory.h"
 #include <cassert>
@@ -15,6 +16,17 @@ int main() {
     assert(training_directory() == std::filesystem::path(dir) / "Documents/Typevoice/训练数据");
     auto history = data_directory() / "history.tsv";
     std::filesystem::create_directories(history.parent_path());
+    // A writable checkout must not redirect the installed client's edit log.
+    const auto checkout = std::filesystem::path(dir) / "Python/Qwen3-ASR/TypevoiceDesktop";
+    std::filesystem::create_directories(checkout);
+    unsetenv("TYPEVOICE_CORRECTIONS_DIR");
+    const auto log = data_directory() / "corrections/corrections.jsonl";
+    assert(append_correction_dataset("识别", "初稿", "定稿", "Chinese") == log.string());
+    assert(std::filesystem::is_regular_file(log) && !std::filesystem::exists(checkout / "data"));
+    const auto custom = std::filesystem::path(dir) / "custom corrections";
+    assert(setenv("TYPEVOICE_CORRECTIONS_DIR", custom.c_str(), 1) == 0);
+    assert(append_correction_dataset("识别", "初稿", "定稿", "Chinese") == (custom / "corrections.jsonl").string());
+    unsetenv("TYPEVOICE_CORRECTIONS_DIR");
     std::ofstream(history) << "12:02:00\tChinese\t20\t旧记录\n"
                            << "b\t2026-04-04\t12:03:00\tChinese\t30\t旧格式\n"
                            << "c\t2026-04-04\t12:04:00\tChinese\t40\t初稿\t原文\n";
@@ -110,6 +122,69 @@ int main() {
     edited.back().asr_corrected_text = e.raw_text;
     assert(save_history_file(edited) && write_training_data(load_history_file()));
     verify(nullptr, e.raw_text);
+    const auto reviews = data_directory() / "polish-comparisons";
+    std::filesystem::create_directory(reviews);
+    std::filesystem::permissions(reviews, std::filesystem::perms::owner_all);
+    const auto preview = comparison_path(id);
+    assert(comparison_path("../3").empty() && read_polish_comparison(id, e.raw_text).is_null());
+    json entry = {{"id",id}, {"transcript",e.raw_text}, {"text","新的预览"}, {"status","protected"}};
+    std::ofstream(preview) << entry;
+    assert(read_polish_comparison(id, e.raw_text).at("text") == "新的预览");
+    assert(read_polish_comparison(id, "").is_null() && read_polish_comparison(id, "另一版").is_null());
+    constexpr auto teacher = ComparisonSource::Teacher;
+    const auto teachers = data_directory() / "teacher-comparisons";
+    std::filesystem::create_directory(teachers);
+    std::filesystem::permissions(teachers, std::filesystem::perms::owner_all);
+    const auto reference = comparison_path(id, teacher);
+    assert(reference != preview && comparison_path("../3", teacher).empty());
+    std::ofstream(reference) << entry;
+    assert(read_polish_comparison(id, e.raw_text, teacher).is_null());
+    auto sample_answer = entry;
+    sample_answer["status"] = "teacher";
+    sample_answer["model"] = "ChatGPT";
+    sample_answer["text"] = "教师稿\n第二行";
+    std::ofstream(reference) << sample_answer;
+    assert(read_polish_comparison(id, e.raw_text, teacher).at("text") == "教师稿\n第二行");
+    assert(read_polish_comparison(id, "逐字稿已更新", teacher).is_null());
+    assert(read_polish_comparison(id, "", teacher).is_null());
+    assert(read_polish_comparison(id, e.raw_text).at("text") == "新的预览");
+    constexpr auto replay = ComparisonSource::Replay;
+    const auto replays = data_directory() / "raw-polish-comparisons";
+    std::filesystem::create_directory(replays);
+    std::filesystem::permissions(replays, std::filesystem::perms::owner_all);
+    const auto newest = comparison_path(id, replay);
+    assert(!newest.empty() && newest != preview && newest != reference);
+    std::ofstream(newest) << entry;
+    assert(read_polish_comparison(id, e.raw_text, replay).is_null());
+    auto from_raw = entry;
+    from_raw["input"] = "raw_text";
+    from_raw["text"] = "重新整理。\n保留问题？";
+    std::ofstream(newest) << from_raw;
+    auto visible = read_polish_comparison(id, e.raw_text, replay);
+    assert(visible.at("text") == from_raw["text"] && visible.at("status") == "protected");
+    assert(read_polish_comparison(id, "不同的识别原文", replay).is_null());
+    assert(read_polish_comparison(id, "", replay).is_null());
+    assert(read_polish_comparison(id, e.raw_text, teacher).at("text") == "教师稿\n第二行");
+    auto original = read(history);
+    const auto previous = root / "original";
+    std::filesystem::create_hard_link(manifest, previous);
+    assert(write_training_data(load_history_file()) && std::filesystem::equivalent(previous, manifest));
+    assert(read(history) == original);
+    verify(nullptr, e.raw_text);
+    entry["id"] = "0";
+    std::ofstream(preview) << entry;
+    assert(read_polish_comparison(id, e.raw_text).is_null());
+    std::ofstream(preview) << "{";
+    assert(read_polish_comparison(id, e.raw_text).is_null());
+    assert(remove_polish_comparison(id) && !std::filesystem::exists(preview));
+    assert(std::filesystem::exists(reference));
+    assert(remove_polish_comparison(id, teacher) && !std::filesystem::exists(reference));
+    assert(std::filesystem::exists(newest));
+    assert(remove_polish_comparison(id, replay) && !std::filesystem::exists(newest));
+    assert(remove_polish_comparison(id, replay) && read(history) == original);
+    std::filesystem::create_symlink(history, preview);
+    assert(read_polish_comparison(id, e.raw_text).is_null());
+    assert(remove_polish_comparison(id) && read(history) == original);
     assert(read_corrections().empty());
     auto unpolished = e;
     unpolished.id = unique_entry_id();

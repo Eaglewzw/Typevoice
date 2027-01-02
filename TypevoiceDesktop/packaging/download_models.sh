@@ -2,7 +2,8 @@
 # Same pinned model revisions and hashes as Typevoice for Windows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dest="${TYPEVOICE_MODEL_DIR:-models}"
+umask 077
+dest="${TYPEVOICE_MODEL_DIR:-$HOME/.local/share/typevoice/models}"
 precision=q4_1
 asr_only=false
 while (($#)); do

@@ -12,6 +12,10 @@ int main() {
     using typevoice::collapse_address;
     using typevoice::semantic_risk;
     int failures = 0;
+    CHECK(semantic_risk("我想买一台电脑。", "用户计划买一台电脑。"));
+    CHECK(semantic_risk("这个这个项目先等一下。", "这个项目先等一下。\n（注：原文中重复表达已修正）"));
+    CHECK(semantic_risk("需要在文档说明旧接口后续要删除。", "需要在文档删除旧接口。"));
+    CHECK(!semantic_risk("需要在文档说明旧接口后续要删除。", "请在文档说明旧接口后续将废除。"));
     using typevoice::format_school_labels;
     const std::string labels = "985、211、双一流";
     CHECK(format_school_labels("请介绍一下九八五二幺幺双一流的区别。") ==
@@ -210,6 +214,27 @@ int main() {
         "现在共有3个模块需要检查，刚才测试的准确率大概是80%，他们还需要进一步调优。",
         "虽然目前测试准确率已达到 80%，但这 3 个模块仍需仔细检查并进一步调优，它们还有提升空间。",
         false));
+    // Recipient/direction reversal and "不是…而是…" polarity reversal guards.
+    CHECK(semantic_risk(
+        "把当前的识别纠正结果整理成一个TXT文档给我，方便我分析。",
+        "把当前的识别纠正结果整理成一个 TXT 文档发给你，方便你进行分析。"));
+    CHECK(!semantic_risk(
+        "把当前的识别纠正结果整理成一个TXT文档给我，方便我分析。",
+        "请把当前的识别纠正结果整理成一个 TXT 文档给我，方便我分析。"));
+    CHECK(semantic_risk(
+        "你的训练不是全量的训练吗？而是截取其中一部分的视频片段进行训练吗？",
+        "你的训练是基于完整视频的全量训练，而不是截取其中一部分的片段进行训练吗？"));
+    CHECK(!semantic_risk(
+        "你的训练不是全量的训练吗？而是截取其中一部分的视频片段进行训练吗？",
+        "你的训练不是用全量视频，而是只截取其中一部分片段来训练的吗？"));
+    // Polar A-not-A questions ("会不会"/"能不能") match "是否", not negation.
+    CHECK(!semantic_risk(
+        "如果我语句中有出现错位的情况，它是否会对最终结果产生一个较大的偏移？",
+        "如果我语句里有错位的情况，会不会对最终结果产生较大偏移？"));
+    // Stuttered "有一个，有一个台阶的" must not leave a stray count 1.
+    CHECK(!semantic_risk(
+        "它其实是有一个，有一个台阶的，显存起码大于等于8GB。",
+        "它其实有门槛，显存至少要 8GB。"));
     if (failures) return 1;
     std::cout << "Semantic checks passed.\n";
 }

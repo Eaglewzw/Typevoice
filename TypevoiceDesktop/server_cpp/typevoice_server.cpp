@@ -30,6 +30,7 @@
 namespace {
 
 std::string model_alias = "qwen3-4b";
+bool polish_adapter = false;
 httplib::Server* g_server = nullptr;
 
 void handle_signal(int) {
@@ -76,7 +77,7 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
                            const std::string& sys_prompt,
                            const std::string& user_prompt,
                            int max_tokens = 512, bool structured = false,
-                           int thinking_budget = 0) {
+                           int thinking_budget = 0, bool use_adapter = false) {
     if (polish_host.empty() || polish_port <= 0) {
         return "";
     }
@@ -89,12 +90,13 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     const int effective_max_tokens = think ? std::max(max_tokens + thinking_budget, 1280) : max_tokens;
     std::string payload =
         std::string("{\"model\":\"") + json_escape(model_alias) + "\"," +
-        (think ? "\"temperature\":0.2," : (structured ? "\"temperature\":0," : "\"temperature\":0.1,")) +
+        (think ? "\"temperature\":0.15," : (structured ? "\"temperature\":0," : "\"temperature\":0.1,")) +
         "\"top_p\":0.8,"
         "\"max_tokens\":" + std::to_string(effective_max_tokens) + "," +
         (think ? "\"reasoning_format\":\"deepseek\",\"thinking_budget_tokens\":" + std::to_string(thinking_budget) +
                  ",\"chat_template_kwargs\":{\"enable_thinking\":true},"
                : "\"thinking_budget_tokens\":0,\"chat_template_kwargs\":{\"enable_thinking\":false},") +
+        (use_adapter ? "\"lora\":[{\"id\":0,\"scale\":0.7}]," : "") +
         "\"messages\":["
         "{\"role\":\"system\",\"content\":\"" + json_escape(sys_prompt) + "\"},"
         "{\"role\":\"user\",\"content\":\"" + json_escape(user_prompt) + "\"}"
@@ -109,20 +111,9 @@ std::string call_local_llm(const std::string& polish_host, int polish_port,
     return strip_think_tags(extract_openai_content(res->body));
 }
 
-const char* kLayoutPrompt = R"prompt(你是听写排版编辑。判断这段语音听写整理后更适合自然段还是“先总结、再分点”结构。只输出一个数字。
-短句或单一简单意图选 0（自然段）：包括单一确认、单一小修改加一个直接原因、单纯对比两个对象、只提到“有几个问题晚点聊”但未展开、或在讨论“什么时候需要分条”本身。多个文件名或人名共用同一个简单动作也选 0。
-包含两项及以上要点、问题、理由、步骤、需求，或篇幅较长且包含多层意思（如背景+痛点+具体表现+分析诉求）需要提炼总结并分点阐述时，输出归并后的逻辑要点数量 2 到 6。
-问这几个文件分别是谁写的，最后问对吗 → 0
-我实测没出现这个错误，你能演示一下他说的那种现象吗 → 0
-两套方案我还是喜欢原来的配色，这版看着像动画，把原来的图补上会好些 → 0
-先别提交，等我确认这个补丁没问题了再发，这样比较稳妥 → 0
-这次改动让启动变慢了，因为每次都会下载模型，能不能用缓存 → 0
-我说话很短时不需要分一二三四，内容很多时希望你自己判断要不要分条 → 0
-打开首页要等很久，登录按钮看不清，导出的报表还会丢数据 → 3
-我想改进录音，松开按键后自动停止，另外历史记录要支持按日期查找 → 2
-先导出数据库做备份，接着把旧服务停掉，最后启动新版并确认能登录 → 3
-请看下这份代码并协助优化识别和润色。目前长文本哪怕识别率达80%润色效果仍不好，没提炼逻辑也没分条，只是照搬零散原话，请分析是模型还是其他原因 → 2
-我对标注功能不太满意，现在只能改单个词，希望能改整段话，并把改后结果留下来作训练数据，单独放在工程子目录方便导出 → 3
+const char* kLayoutPrompt = R"prompt(你负责判断语音原文是否适合整理为编号列表。只回答“段”或“列”一个字。
+列：确实有至少两件彼此独立的待办任务、具体缺陷、并列问题、并列理由或明确步骤，分开列出来更清楚。例如“首页白屏，报表丢列，登录也不正常”。
+段：其余情况。围绕同一个想法、技术方案或模型问题的探讨、猜想、求证、对比、举例和追问，哪怕篇幅很长，也用自然段分段表达。一个主请求加上“先别改代码”“解释一下名词”“理解了请复述”等补充说明，仍属于段。讨论格式本身也用段。拿不准选段。
 )prompt";
 
 enum class Polish { Failed, Applied, Reviewed, Protected };
@@ -140,7 +131,7 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
                                   const typevoice::PersonaEngine& persona,
                                   const std::string& raw_text,
                                   const std::vector<typevoice::LocalTerm>& terms,
-                                  const std::string& active_app, Polish& status) {
+                                  const std::string& active_app, Polish& status, bool* adapter_used = nullptr) {
     status = Polish::Failed;
     if (polish_host.empty() || polish_port <= 0 || raw_text.size() < 4) {
         return raw_text;
@@ -148,16 +139,16 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
 
     const auto prepared = typevoice::correct_terminology(raw_text, terms);
     using typevoice::PolishLayout;
-    const auto source = typevoice::prepare_dictation(prepared);
+    const auto original = typevoice::prepare_dictation(prepared);
+    const auto source = typevoice::prepare_choices(original);
     const unsigned units = typevoice::dictationLength(source);
     auto layout = typevoice::polishLayout(source);
     const bool inferred = layout == PolishLayout::Adaptive;
     unsigned expected = 0;
-    unsigned suggested = 0;
     if (inferred) {
-        auto vote = call_local_llm(polish_host, polish_port, kLayoutPrompt, source + " /no_think", 8, true, 0);
-        if (vote.size() == 1 && vote[0] >= '2' && vote[0] <= '9') {
-            suggested = vote[0] - '0';
+        auto vote = call_local_llm(polish_host, polish_port, kLayoutPrompt,
+                                   "听写稿：" + source + "\n排版（段或列）： /no_think", 8, true, 0);
+        if (vote == "列") {
             layout = typevoice::technicalRequest(source) ? PolishLayout::Requirements : PolishLayout::Numbered;
         } else layout = PolishLayout::Paragraph;
     }
@@ -168,7 +159,7 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
     if (source.find("纠错") != source.npos && source.find("点击") != source.npos)
         input = typevoice::replace_terms(input, {{"历史记录员","历史记录页"}});
     unsigned spoken_count = 0;
-    const unsigned step_target = (!expected && suggested == 3 &&
+    const unsigned step_target = (!expected && inferred &&
                                   typevoice::semantic_detail::has(source, {"步骤","流程"}) &&
                                   typevoice::semantic_detail::has(source, {"先"}) &&
                                   typevoice::semantic_detail::has(source, {"最后"})) ? 3u : expected;
@@ -179,9 +170,61 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
             {"另外","还有","后面","后续","最后","再加","补充","还要","还得","以及","此外","同时","然后的话"}))) {
         expected = spoken_count;
     }
+    // Only explicit / counted items have a fixed cardinality. A classifier
+    // preference on ambiguous speech may yield to a faithful prose draft.
+    const bool flexible = inferred && !expected && !typevoice::parallelIntent(source);
+    const bool reflective = typevoice::reflectiveAlternative(source);
     const int limit = std::clamp(static_cast<int>(raw_text.size()) + 256, 512, 2048);
-    // Enable bounded reasoning on long multi-sentence speech so the model thinks,
-    // summarizes the overarching thesis first, strips redundancy, and structures cleanly.
+    auto valid_format = [&](const std::string& draft) {
+        return typevoice::layoutMatches(draft, layout, explicitList, expected) &&
+            (!questions || typevoice::numberedQuestions(draft, questions));
+    };
+    auto faithful = [&](const std::string& draft, bool structured) {
+        using typevoice::semantic_detail::has;
+        return !draft.empty() && draft.size() <= raw_text.size() * 2 + 128 &&
+            (!reflective || typevoice::reflectiveAlternative(draft)) &&
+            !(draft.starts_with("我帮你整理") && !source.starts_with("我帮你整理")) &&
+            !(has(draft, {"请复述","请先复述","请确认以上"}) && !has(source, {"复述","确认"})) &&
+            !(has(draft, {"需要我","是否需要进一步","需要你帮忙判断"}) && has(draft, {"？","?"}) &&
+              !has(source, {"？","吗","是否","?"})) &&
+            (!polish_adapter || typevoice::adapter_keeps_details(source, draft)) &&
+            !draft.starts_with("输出：") && !draft.starts_with("原文：") && !draft.starts_with("排版：") &&
+            !draft.starts_with("改写：") && !draft.starts_with("成稿：") && draft.find("<asr>") == draft.npos && draft.find("</asr>") == draft.npos &&
+            !typevoice::semantic_risk(source, draft, structured);
+    };
+    auto finish = [&](const std::string& draft, bool structured) {
+        if (structured && inferred && !expected)
+            return typevoice::finish_dictation(typevoice::groupListContext(draft));
+        if (!structured && !typevoice::semantic_detail::has(source, {"不要分段","不用分段","写成一段","合成一句","原样输出","逐字保留"}))
+            return typevoice::finish_dictation(typevoice::paragraphBreaks(draft));
+        return typevoice::finish_dictation(draft);
+    };
+    std::string prose_backup;
+    // The adapter was trained on the final text alone. Do not apply it to
+    // layout votes, thinking traces, persona learning or the original retry.
+    if (polish_adapter && !typevoice::semantic_detail::has(source, {"大小写","原样输出","逐字保留"}) &&
+        typevoice::correction_context(source).empty()) {
+        auto prompt = persona.adapterPrompt(active_app);
+        const bool list = layout != PolishLayout::Paragraph;
+        if (list && !flexible) prompt += "\n将独立要点分条列出，保留总起句和最后的追问。";
+        if (list && expected) prompt += "\n要点数量为" + std::to_string(expected) + "。";
+        if (!list && !reflective && units >= 46)
+            prompt += "\n围绕同一话题自然分段，不编号。保留思考的转折、选择和不确定的语气。";
+        auto draft = call_local_llm(polish_host, polish_port, prompt, "原文：" + input + "\n成稿： /no_think",
+                                    limit, true, 0, true);
+        if (list) draft = typevoice::normalizeListFormat(draft);
+        draft = typevoice::normalize_dictation(typevoice::collapse_address(draft), true);
+        const bool prose = list && flexible && typevoice::layoutMatches(draft, PolishLayout::Paragraph);
+        if ((prose || valid_format(draft)) && faithful(draft, list && !prose)) {
+            if (adapter_used) *adapter_used = true;
+            status = Polish::Applied;
+            return finish(draft, list && !prose);
+        }
+        if (prose) layout = PolishLayout::Paragraph;
+        else if (inferred && list && !expected && typevoice::layoutMatches(draft, PolishLayout::Paragraph) &&
+                 faithful(draft, false)) prose_backup = draft;
+    }
+    // Length determines the reasoning budget, never the required format.
     const int thinking_budget = (units >= 58) ? 320 : 0;
     bool restore_speaker = false;
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -198,24 +241,28 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
         }
         if (structured && expected) {
             prompt += "\n按独立事项分为" + std::to_string(expected) + "项。";
-        } else if (structured && suggested) {
-            prompt += "\n建议按核心逻辑归并为" + std::to_string(suggested) + "项左右（重复内容请合并）。";
         }
+        if ((structured || units >= 58) && source.find("如果") != source.npos) {
+            prompt += "\n保留原文的“如果”条件及其结果，不把假设写成事实。";
+            if (!typevoice::semantic_detail::has(source, {"否则","除非"}))
+                prompt += "不要凭空改写成“否则”或“除非”。";
+        }
+        if (reflective) prompt += "\n保留说话人对自己的追问，用疑问句表达，不把猜测写成结论。";
         if (source.ends_with("……") && !structured)
             prompt += "\n最后一句没有说完。保留最后的连接词和省略号，不得猜测或续写。";
         if (restore_speaker)
             prompt += "\n交给对方做的事请沿用第二人称，省略了主语的动作不要改写为我会做的事。";
         if (attempt && !structured && typevoice::semantic_detail::has(source, {"不对","说错","改成"}))
             prompt += "\n已经改口的旧时间或旧数量必须删掉。只写最后的时间和数量。";
+        if (attempt && typevoice::semantic_detail::has(source, {"不是"}) && typevoice::semantic_detail::has(source, {"而是"}))
+            prompt += "\n严格保留“不是……而是……”的否定位置，不要改写成“是……而不是……”。";
         if (attempt && structured && source.find("点击纠错") != source.npos)
             prompt += "\n保留纠错功能及其操作范围，区分人工纠错和模型润色。";
-        const bool deep_summary_list = (layout == PolishLayout::Requirements && units >= 68 &&
-                                        typevoice::requirementExample(source) == typevoice::RequirementExample::None &&
-                                        !typevoice::hasSpokenNumbering(source));
-        const auto user = structured ? "原文：" + input +
-            (deep_summary_list ? "\n请以说话人第一人称（严禁回答问题），按“先总结主旨，再以 1. **要点**：具体内容 分点整理”输出成稿："
-                               : (layout == PolishLayout::Requirements ? "\n改写：" : "\n排版："))
-            : "原文：" + input + "\n成稿：";
+        const bool tasks = layout == PolishLayout::Requirements &&
+                           typevoice::requirementExample(source) == typevoice::RequirementExample::None;
+        const auto user = "原文：" + input + (tasks ?
+            "\n只整理上述原话，保持我第一人称直接对话的自然口吻，按独立事项逐行排版为 1. 2. 等编号（不要硬造加粗四字小标题，也不要写成需求说明书）。保留开头的动作指令、条件、否定和提问。\n改写：" :
+            layout == PolishLayout::Requirements ? "\n改写：" : structured ? "\n排版：" : "\n成稿：");
         const int attempt_think = (attempt == 0) ? thinking_budget : 0;
         const std::string user_msg = attempt_think > 0 ? user : (user + " /no_think");
         auto draft = call_local_llm(polish_host, polish_port, prompt, user_msg, limit, true, attempt_think);
@@ -224,8 +271,8 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
             draft = call_local_llm(polish_host, polish_port, prompt, user + " /no_think", limit, true, 0);
         }
         if (draft.empty()) {
-            if (attempt) break;
-            return source;
+            if (attempt || !prose_backup.empty()) break;
+            return original;
         }
         // A small model may echo the entire request before its first item.
         if (structured && draft.starts_with(input)) {
@@ -244,30 +291,27 @@ std::string polish_with_local_llm(const std::string& polish_host, int polish_por
             draft.insert(std::string_view("我").size(), "想");
         draft = typevoice::normalize_dictation(typevoice::collapse_address(draft), true);
         restore_speaker = typevoice::changed_speaker(source, draft);
-        const bool format_ok = typevoice::layoutMatches(draft, layout, explicitList, expected) &&
-            (!questions || typevoice::numberedQuestions(draft, questions));
-        const bool faithful = !draft.empty() && draft.size() <= raw_text.size() * 2 + 128 &&
-            !draft.starts_with("输出：") && !draft.starts_with("原文：") && !draft.starts_with("排版：") &&
-            !draft.starts_with("改写：") && !draft.starts_with("成稿：") && draft.find("<asr>") == draft.npos && draft.find("</asr>") == draft.npos &&
-            !typevoice::semantic_risk(source, draft, structured);
-        if (format_ok && faithful) {
+        const bool format_ok = valid_format(draft);
+        const bool prose = structured && flexible && typevoice::layoutMatches(draft, PolishLayout::Paragraph);
+        if ((format_ok || prose) && faithful(draft, structured && !prose)) {
             status = attempt ? Polish::Reviewed : Polish::Applied;
-            return typevoice::finish_dictation(draft);
+            return finish(draft, structured && !prose);
         }
         if (structured && !outline.empty() && typevoice::layoutMatches(outline, layout, false, expected)) {
             status = Polish::Reviewed;
             return typevoice::finish_dictation(outline);
         }
-        // Only downgrade an inferred list to prose on medium speech when the draft
-        // failed list structure; keep structured layout on long multi-sentence speech.
-        if (inferred && !format_ok && units < 68) {
+        if (flexible && !format_ok) {
             layout = PolishLayout::Paragraph;
-            expected = 0;
-            suggested = 0;
         }
     }
+    if (!prose_backup.empty()) {
+        if (adapter_used) *adapter_used = true;
+        status = Polish::Applied;
+        return finish(prose_backup, false);
+    }
     status = Polish::Protected;
-    return source;
+    return original;
 }
 
 void append_chunk_text(std::string& dst, const std::string& piece) {
@@ -318,6 +362,13 @@ int main(int argc, char** argv) {
     bool auto_terms = true;
     bool count_retry = true;
     if (const char* alias = std::getenv("TYPEVOICE_POLISH_ALIAS")) model_alias = alias;
+    if (const char* enable_lora = std::getenv("TYPEVOICE_USE_POLISH_LORA");
+        enable_lora && std::string(enable_lora) == "1") {
+        if (const char* file = std::getenv("TYPEVOICE_POLISH_LORA")) {
+            std::error_code ec;
+            polish_adapter = std::filesystem::is_regular_file(file, ec);
+        }
+    }
     std::string host = "127.0.0.1";
     int port = 8000;
     std::string polish_host = "127.0.0.1";
@@ -376,7 +427,6 @@ int main(int argc, char** argv) {
         std::vector<std::string> dirs;
         if (auto dir = std::getenv("TYPEVOICE_MODEL_DIR")) dirs.emplace_back(dir);
         if (auto home = std::getenv("HOME")) dirs.emplace_back(std::string(home) + "/.local/share/typevoice/models");
-        dirs.emplace_back("models");
         std::error_code ec;
         auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
         if (!ec) dirs.push_back((exe.parent_path().parent_path() / "models").string());
@@ -463,6 +513,7 @@ int main(int argc, char** argv) {
         body += count_retry ? ",\"count_retry\":true" : ",\"count_retry\":false";
         body += ",\"asr_hint_groups\":" + std::to_string(groups);
         body += ",\"polish_hint_terms\":" + std::to_string(terms);
+        body += polish_adapter ? ",\"polish_lora_configured\":true" : ",\"polish_lora_configured\":false";
         bool ready = false;
         if (polish_port > 0) {
             httplib::Client cli(polish_host, polish_port);
@@ -516,11 +567,12 @@ int main(int argc, char** argv) {
         }
         std::string pre = persona.applyUserReplacements(input);
         Polish outcome{};
-        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, local_terms, active_app, outcome);
+        bool adapter_used = false;
+        std::string polished = polish_with_local_llm(polish_host, polish_port, persona, pre, local_terms, active_app, outcome, &adapter_used);
         bool applied = outcome == Polish::Applied || outcome == Polish::Reviewed;
         polished = persona.applyUserReplacements(polished);
         res.set_content("{\"text\":\"" + json_escape(polished) + "\",\"polish_applied\":" +
-                        (applied ? "true" : "false") + ",\"polish_status\":\"" + polish_status(outcome) + "\"}",
+                        (applied ? "true" : "false") + ",\"lora_used\":" + (adapter_used ? "true" : "false") + ",\"polish_status\":\"" + polish_status(outcome) + "\"}",
                         "application/json");
     });
 
@@ -571,9 +623,9 @@ int main(int argc, char** argv) {
         params.print_timing = false;
 
         auto t0 = std::chrono::steady_clock::now();
-        // On short requests a long English glossary can outweigh the
+        // On very short clips (<2s) a long English glossary can outweigh the
         // opening syllable. Keep explicit user spellings in both modes.
-        const bool automatic = auto_terms && n_samples >= 4 * sample_rate;
+        const bool automatic = auto_terms && n_samples >= 2 * sample_rate;
         auto terms = persona.recognitionTerms(automatic);
         {
             std::lock_guard<std::mutex> lk(infer_mtx);

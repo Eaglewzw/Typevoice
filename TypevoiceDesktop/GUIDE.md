@@ -12,10 +12,12 @@ Typevoice 面向 x86-64 Linux 的 X11 会话。默认使用与 [Windows 分支](
 下文的命令均在仓库的 `TypevoiceDesktop/` 目录内执行。请先在仓库根目录运行 `cd TypevoiceDesktop`。脚本支持断点续传，按固定版本校验 SHA-256。重复执行时会校验已有文件。
 
 ```bash
-TYPEVOICE_MODEL_DIR="$HOME/.local/share/typevoice/models" bash packaging/download_models.sh
+bash packaging/download_models.sh
 ```
 
-也可以在工程内执行 `bash packaging/download_models.sh`，文件保存在 `models/`。安装后的服务会搜索用户模型目录、安装目录下的 `usr/models/`、`/opt/typevoice/models/` 和 `~/Python/Qwen3-ASR/TypevoiceDesktop/models/`。其他路径可在两个推理服务的 systemd 环境中设置 `TYPEVOICE_MODEL_DIR`，也可分别指定 `QWEN3_ASR_MODEL` 和 `TYPEVOICE_POLISH_MODEL` 的绝对路径。
+下载脚本和安装版默认使用 `~/.local/share/typevoice/models/`。两份模型和可选的个人 LoRA 均可放在这里，移动源码目录不影响加载。服务还支持安装目录下的 `usr/models/` 和 `/opt/typevoice/models/`。如需自定义目录，请在下载脚本和两个推理服务中设置相同的 `TYPEVOICE_MODEL_DIR` 绝对路径。也可用 `QWEN3_ASR_MODEL` 和 `TYPEVOICE_POLISH_MODEL` 分别指定文件。
+
+从旧版迁移时，请先将 GGUF 文件移至上述用户目录，用 `systemctl --user cat qwen3-asr-server typevoice-polisher qwen3-typeless` 检查旧的环境变量覆盖配置。移除指向工程的模型和纠错目录设置，并更新 LoRA 的路径。执行 `systemctl --user daemon-reload` 和 `systemctl --user restart qwen3-typeless` 后生效。
 
 ### 可选的高精度识别权重
 
@@ -116,11 +118,25 @@ nvidia-smi --query-compute-apps=pid,used_memory --format=csv
 
 配置保存在 `~/.config/qwen3-typeless/config`，历史列表和逐字稿在 `~/.local/share/typevoice/history.tsv`。修改润色正文并保存时还会追加一条[润色修改日志](data/corrections/README.md)。勾选“用于个人纠错记忆”后，内容相同的整句可复用定稿，话题相近的新句也能参考已确认的短术语。取消勾选并保存后，该条不再用于匹配。词典里的显式替换需单独维护。识别纠错不会更改这些设置和日志。
 
+### 查看润色对比
+
+在历史记录中点击 **查看润色对比**，可以一次展开这条听写已有的全部版本。识别原文和人工识别纠错稿并排展示，首次输出和基于识别原文的新版润色可以直接对照。基于已确认逐字稿的本地润色与教师稿另起一行。已保存的人工润色定稿在最后。缺少的版本自动隐藏。搜索也会查找对比稿，匹配到折叠内容时会自动展开。
+
+对比稿分别保存在 `~/.local/share/typevoice/` 下的 `raw-polish-comparisons/`（识别原文）、`polish-comparisons/`（逐字稿）和 `teacher-comparisons/`（教师稿）。每份文件按记录编号关联，并核对当时的输入文本。修改逐字稿后，基于旧逐字稿的结果会隐藏，基于原文的新版结果仍可查看。对比稿不会改写历史正文或训练标注。删除该条历史时，会同步清理对应的对比稿。
+
 ### 自动排版和本地词表
 
 单个问题、改口和围绕同一件事的解释通常保留自然段。多个独立需求、理由或步骤可以自动编号，口述“不要分条”时优先保留自然段。具体规则和测试方法见[本地听写与润色规范](prompts/default_polish_prompt.md)。
 
 个人术语可放在 `~/Documents/Typevoice/教师示范/`。服务启动时读取可选的 `识别提示.tsv` 与 `润色提示.tsv`。前者让识别模型在特定语境下重听，后者帮助润色模型区分相近的短词。缺少词表时仍可正常听写。此目录独立于人工标注，不会随着删除历史而清空。
+
+### 可选的个人润色 LoRA
+
+使用与 Qwen3-4B-Q8_0 匹配的 Typevoice 润色适配器时，在 `typevoice-polisher.service` 和 `qwen3-asr-server.service` 的用户级 systemd 配置中，将 `TYPEVOICE_POLISH_LORA` 设为同一个 GGUF 适配器的绝对路径。重新加载 systemd 用户配置并重启 Typevoice 后生效。移除这两处设置并重启即可恢复原模型。应用不会自动下载或上传个人适配器。
+
+适配器只用于听写润色初稿，强度为 0.7。全局加载强度为 0，排版判断、偏好提取和回退仍由基座处理。`/health` 的 `polish_lora_configured` 只表示服务端已找到配置文件所指的权重。可在本机查看 `http://127.0.0.1:8001/lora-adapters` 确认实际加载的路径，再向 `/repolish` 提交测试文字。`lora_used` 为真时，最终文本采用了微调稿。命中纠错参考或初稿未通过校验时，可能仍走原流程。
+
+微调权重、分词后的训练样本和测试报告都可能包含个人信息，请保存在本机私有目录，勿随源码或安装包分发。
 
 ## 6. 训练数据
 

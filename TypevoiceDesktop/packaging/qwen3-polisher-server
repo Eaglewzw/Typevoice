@@ -11,6 +11,11 @@ case "${model##*/}" in
     *) name=自定义模型 ;;
 esac
 backend=CPU
+adapter=()
+# Keep classification, persona extraction and fallback generation on the base model.
+if [[ "$name" == Qwen3-4B && -n "${TYPEVOICE_POLISH_LORA:-}" && -f "$TYPEVOICE_POLISH_LORA" ]]; then
+    adapter=(--lora-scaled "$TYPEVOICE_POLISH_LORA:0")
+fi
 device=(--device none --gpu-layers 0)
 if "$use_gpu" && "$bindir/typevoice-polisher" --list-devices 2>/dev/null | grep -q 'CUDA0:'; then
     backend=CUDA
@@ -24,4 +29,4 @@ printf '%d %s %s\n' "$$" "$name" "$backend" > "$info"
 mv -f "$info" "$runtime/typevoice-polisher-$UID.info"
 exec "$bindir/typevoice-polisher" -m "$model" --host 127.0.0.1 --port "${TYPEVOICE_POLISH_PORT:-8001}" \
     --alias "${TYPEVOICE_POLISH_ALIAS:-qwen3-4b}" --offline --no-ui --no-slots \
-    --ctx-size 8192 --parallel 1 --reasoning auto --reasoning-budget 320 --fit off "${device[@]}" "$@"
+    --ctx-size 8192 --parallel 1 --reasoning auto --reasoning-budget 320 --fit off "${device[@]}" "${adapter[@]}" "$@"
