@@ -16,9 +16,9 @@ models/
 
 # Build outputs & binaries
 dist/
-packaging/deb_stage/
-app/typevoice
-server_cpp/typevoice-server
+/TypevoiceDesktop/packaging/deb_stage/
+/TypevoiceDesktop/app/typevoice
+/TypevoiceDesktop/server_cpp/typevoice-server
 *.o
 *.so
 *.so.*
@@ -27,12 +27,18 @@ server_cpp/typevoice-server
 *.changes
 *.buildinfo
 
-# Local user correction datasets (private voice records)
-data/corrections/*
-!data/corrections/README.md
+# Private voice corrections in current and previous desktop layouts
+**/data/corrections/*
+!**/data/corrections/README.md
 
 # Local voice history, recordings and correction memory
 训练数据/
+教师示范/
+听写对照.html
+识别示范.jsonl
+润色示范.jsonl
+识别提示.tsv
+润色提示.tsv
 asr_sft.jsonl
 polish_sft.jsonl
 **/data/training/
@@ -56,4 +62,4 @@ memory.jsonl
 
 # Local native intermediate files
 .build/
-/app/*.d
+/TypevoiceDesktop/app/*.d
